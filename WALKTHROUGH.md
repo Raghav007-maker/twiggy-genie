@@ -14,8 +14,8 @@ A `GET /api/health` request hits `src/app/api/health/route.ts`, which calls `get
 - **Outside OneDrive:** Avoids Windows file-lock and sync issues on `.next` and `node_modules`.
 
 ### What can still go wrong
-- `DATABASE_URL` and LLM API keys are not set yet in `.env.local` or Vercel, so `/api/health` will return `503` until Neon is wired up.
-- Vercel Deployment Protection must be turned off on the production domain so automated graders can call `/api/eval/token` and `/mcp` without hitting a login wall.
+- The database is now connected in Singapore (`aws-ap-southeast-1`) matching Vercel's function region (`sin1`). LLM API quotas (Gemini) still need to be watched before running full Phase 5 evals.
+- Vercel Deployment Protection is turned off on production so automated graders can call `/api/eval/token` and `/mcp` without hitting a login wall.
 
 ### Likely questions and my answers
 1. **Why put the UI, REST API, and MCP server in one Next.js app?**

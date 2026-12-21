@@ -17,8 +17,6 @@
     "@ai-sdk/react": "^4.0.212",
     "@modelcontextprotocol/client": "^2.6.0",
     "@modelcontextprotocol/server": "^2.6.0",
-    "@neon/config": "^1.18.1",
-    "@neon/env": "^2.1.30",
     "@neondatabase/serverless": "^1.2.2",
     "ai": "^7.1.16",
     "better-auth": "^1.7.31",

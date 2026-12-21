@@ -155,8 +155,15 @@ Drop `@ai-sdk/google` if you use OpenRouter. Verify Zod v3/v4 peer-dep compatibi
 - Allergen normalization, cross-city block, second-restaurant rejection, `total = subtotal`, `401`/`404` handling.
 - Search filters: cuisine, veg, price, rating, ETA (20 km/h), `open_now`, and dish filters (spice, allergens, category) that return matching dishes.
 - Menus, carts (`mode`: `"set"` or `"add"`, `quantity: 0` removes, `exclude_allergens` add-only, `max_total` set/lower-only), order lifecycle: PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED (timestamp-based).
+- Cart reset: `place_order` resets `restaurant_id`, `max_total` and `excluded_allergens` in the same transaction (reset the row, don't archive it). Emptying items frees the restaurant but keeps the limits. A UI "Clear cart" button resets everything.
+  *(Keeping the limits when items are removed matters—otherwise the model could empty the cart to get rid of "no peanuts".)*
+- Set `microphone=(self)` in `next.config.ts`.
+- Remove `neon.ts`, `@neon/config` and `@neon/env` if unused.
+- Update the Phase 0 notes in `WALKTHROUGH.md`: the database is connected.
+- Never cache or prerender `/api/health`, `/mcp` or per-user routes.
+- Test: after an order, a new cart has no old cap or excluded allergens.
 
-**Done when:** tests pass for ETA, filters, closed restaurants (`is_open: false` and `ENFORCE_OPEN_HOURS=true` incl. `18:00-02:00`), cross-city/second-restaurant blocks, and user isolation.
+**Done when:** tests pass for ETA, filters, closed restaurants (`is_open: false` and `ENFORCE_OPEN_HOURS=true` incl. `18:00-02:00`), cross-city/second-restaurant blocks, post-order cart reset, and user isolation.
 
 ### Phase 3: MCP and guardrails (Wed 23)
 
