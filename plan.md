@@ -87,7 +87,7 @@ These are our choices. The problem statement does not fix them.
 | Cart | One restaurant per cart. Adding from a second restaurant is rejected with a clear error naming the current restaurant (never silently wiped). |
 | Cross-city orders | Blocked at `add_to_cart` with a clear error. |
 | Cart edits | `add_to_cart` supports `mode`: `"set"` or `"add"` (`quantity: 0` removes), plus optional `exclude_allergens` (add-only) and `max_total` (set/lower-only). |
-| Confirmation TTL | 10 minutes. `place_order` consumes it and clears/archives the cart in one transaction. |
+| Confirmation TTL | 10 minutes. `place_order` consumes it and resets the cart row in one transaction. |
 | Order snapshots | Copy `dish_name`, `unit_price`, `restaurant_name`, and `delivery_address` onto orders at `place_order`. |
 | Genie to `/mcp` | Real HTTP call to `/mcp` with per-user bearer token. Turn off Vercel Deployment Protection on production. |
 | Allergens | Normalized (lowercase, trim, aliases like `peanuts → peanut`, `tree nuts → tree_nut`, `eggs → egg`) to match the dataset's 7 keys. |
@@ -117,7 +117,7 @@ These are our choices. The problem statement does not fix them.
 | Over-budget or above ₹2,000 needs acknowledgment | preview, place |
 | Every cart and order belongs to the logged-in user (`404` otherwise) | all |
 
-Consume the confirmation id, create the order (with snapshots), and clear/archive the cart in one transaction with a conditional update checking `id`, `user_id`, `cart_hash`, `consumed_at IS NULL`, and `expires_at > NOW()`. Use the Neon WebSocket `Pool` driver (`drizzle-orm/neon-serverless`), since `neon-http` does not support interactive transactions.
+Consume the confirmation id, create the order (with snapshots), and reset the cart row in one transaction with a conditional update checking `id`, `user_id`, `cart_hash`, `consumed_at IS NULL`, and `expires_at > NOW()`. Use the Neon WebSocket `Pool` driver (`drizzle-orm/neon-serverless`), since `neon-http` does not support interactive transactions.
 
 **Known limit:** neither a confirmation id nor a `high_value_confirmed` flag proves the user agreed — a model can call `preview_order` and `place_order` or set a boolean itself. Genie places the order only after the user clicks Confirm or sends a clear "yes" following the preview (and a second step above ₹2,000). External MCP clients rely on their own approval step. Say this honestly in `ARCHITECTURE.md`.
 
