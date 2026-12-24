@@ -82,7 +82,7 @@ These are our choices. The problem statement does not fix them.
 | Total formula | `total = subtotal` (₹0 delivery fee and ₹0 tax), defined once in `lib/core`. |
 | Opening hours | `is_open: false` always blocks. `ENFORCE_OPEN_HOURS` env flag is `true` in tests (fixed clock, covers `18:00-02:00`) and `false` on the graded deploy; always return `open_now`. |
 | Stated limit ("under ₹300") | Hard cap stored on cart (`max_total`). Model can set or lower it via `add_to_cart`; only a button in the cart panel can raise it. |
-| Profile budget | Soft cap. Warn and ask. A stated limit replaces it for that order. |
+| Profile budget | Soft cap. Warn and ask (always applies even if a cart `max_total` is set higher). |
 | Above ₹2,000 | Always a second confirmation. In Genie, enforced server-side via a second Confirm click or clear "yes" turn after preview. On `/mcp`, a flag is protocol friction only, not proof of consent. |
 | Cart | One restaurant per cart. Adding from a second restaurant is rejected with a clear error naming the current restaurant (never silently wiped). |
 | Cross-city orders | Blocked at `add_to_cart` with a clear error. |

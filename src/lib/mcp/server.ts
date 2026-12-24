@@ -340,6 +340,7 @@ export function createTwiggyMcpServer(userId: string): McpServer {
         confirmationId: z.string(),
         expiresAt: z.string(),
         cartHash: z.string(),
+        cartVersion: z.number().int(),
         restaurant: z.object({
           id: z.string(),
           name: z.string(),

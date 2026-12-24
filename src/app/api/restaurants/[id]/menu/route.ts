@@ -1,13 +1,12 @@
 import { getRequestUser } from '@/lib/core/auth';
 import { getMenu, getMenuFiltersSchema } from '@/lib/core/catalogue';
 import { badRequest } from '@/lib/core/errors';
-import { errorJsonNoStore, jsonNoStore } from '@/lib/core/http';
-
-function parseOptionalInt(value: string | null): number | undefined {
-  if (value === null || value === '') return undefined;
-  const n = Number(value);
-  return Number.isFinite(n) ? Math.trunc(n) : undefined;
-}
+import {
+  errorJsonNoStore,
+  jsonNoStore,
+  parseQueryBoolean,
+  parseQueryNumber,
+} from '@/lib/core/http';
 
 export async function GET(
   request: Request,
@@ -25,12 +24,12 @@ export async function GET(
 
     const parsed = getMenuFiltersSchema.safeParse({
       query: sp.get('q') ?? undefined,
-      maxPrice: parseOptionalInt(sp.get('maxPrice')),
-      spiceMin: parseOptionalInt(sp.get('spiceMin')),
-      spiceMax: parseOptionalInt(sp.get('spiceMax')),
+      maxPrice: parseQueryNumber(sp.get('maxPrice')),
+      spiceMin: parseQueryNumber(sp.get('spiceMin')),
+      spiceMax: parseQueryNumber(sp.get('spiceMax')),
       category: sp.get('category') ?? undefined,
       excludeAllergens,
-      includeBlocked: sp.get('includeBlocked') === 'true',
+      includeBlocked: parseQueryBoolean(sp.get('includeBlocked')) ?? false,
     });
 
     if (!parsed.success) {

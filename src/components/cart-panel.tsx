@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 export interface CartSnapshot {
   id: string;
@@ -40,6 +40,13 @@ export interface ProfileSnapshot {
   budget: number | null;
 }
 
+export interface AddressSnapshot {
+  id: string;
+  label: string;
+  city: string;
+  line1: string;
+}
+
 export interface OrderSummary {
   id: string;
   status: string;
@@ -53,6 +60,7 @@ export interface OrderSummary {
 interface CartPanelProps {
   cart: CartSnapshot | null;
   profile: ProfileSnapshot | null;
+  address: AddressSnapshot | null;
   orders: OrderSummary[];
   onRefresh: () => Promise<void>;
 }
@@ -61,17 +69,31 @@ const CITIES = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune'] 
 const DIETS = ['veg', 'jain', 'eggetarian', 'nonveg'] as const;
 const ALLERGENS = ['dairy', 'egg', 'gluten', 'peanut', 'shellfish', 'soy', 'tree_nut'] as const;
 
-export function CartPanel({ cart, profile, orders, onRefresh }: CartPanelProps) {
+export function CartPanel({ cart, profile, address, orders, onRefresh }: CartPanelProps) {
   const [capInput, setCapInput] = useState('');
   const [editingProfile, setEditingProfile] = useState(false);
   const [diet, setDiet] = useState<ProfileSnapshot['diet']>(profile?.diet ?? 'veg');
   const [city, setCity] = useState(profile?.city ?? 'Bengaluru');
   const [budget, setBudget] = useState(profile?.budget ? String(profile.budget) : '');
   const [allergens, setAllergens] = useState<string[]>(profile?.allergens ?? []);
+  const [addressLabel, setAddressLabel] = useState(address?.label ?? 'Home');
+  const [addressLine1, setAddressLine1] = useState(address?.line1 ?? '');
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [panelError, setPanelError] = useState<string | null>(null);
 
-  async function mutateJson(url: string, method: string, body?: unknown, key?: string) {
+  const hasActiveOrders = orders.some(
+    (o) => o.status !== 'DELIVERED' && o.status !== 'CANCELLED',
+  );
+
+  useEffect(() => {
+    if (!hasActiveOrders) return;
+    const timer = setInterval(() => {
+      void onRefresh();
+    }, 10_000);
+    return () => clearInterval(timer);
+  }, [hasActiveOrders, onRefresh]);
+
+  async function mutateJson(url: string, method: string, body?: unknown, key?: string): Promise<boolean> {
     setPanelError(null);
     setBusyKey(key ?? url);
     try {
@@ -83,9 +105,13 @@ export function CartPanel({ cart, profile, orders, onRefresh }: CartPanelProps) 
       const data = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
       if (!res.ok) {
         setPanelError(data.error?.message ?? 'Action failed.');
-        return;
+        return false;
       }
       await onRefresh();
+      return true;
+    } catch (err) {
+      setPanelError(err instanceof Error ? err.message : 'Network error. Please retry.');
+      return false;
     } finally {
       setBusyKey(null);
     }
@@ -98,24 +124,53 @@ export function CartPanel({ cart, profile, orders, onRefresh }: CartPanelProps) 
       setBudget(profile.budget !== null ? String(profile.budget) : '');
       setAllergens(profile.allergens);
     }
+    if (address) {
+      setAddressLabel(address.label);
+      setAddressLine1(address.line1);
+    }
+    setPanelError(null);
     setEditingProfile((prev) => !prev);
   }
 
   async function saveProfile(e: React.FormEvent) {
     e.preventDefault();
-    const parsedBudget = budget.trim() ? Number(budget.trim()) : null;
-    await mutateJson(
+    const budgetTrimmed = budget.trim();
+    let parsedBudget: number | null = null;
+    if (budgetTrimmed) {
+      const n = Number(budgetTrimmed);
+      if (!Number.isInteger(n) || n <= 0) {
+        setPanelError('Profile budget must be a positive whole rupee amount, or leave blank.');
+        return;
+      }
+      parsedBudget = n;
+    }
+
+    const trimmedLine1 = addressLine1.trim();
+    const trimmedLabel = addressLabel.trim() || 'Home';
+    const cityChanged = profile && city !== profile.city;
+    const isOldDefaultCentroid =
+      address && address.line1 === `${address.city} Central (city centroid)`;
+
+    const shouldSendAddress =
+      Boolean(trimmedLine1) && !(cityChanged && isOldDefaultCentroid && trimmedLine1 === address?.line1);
+
+    const ok = await mutateJson(
       '/api/profile',
       'PUT',
       {
         diet,
         city,
         allergens,
-        budget: parsedBudget && Number.isFinite(parsedBudget) ? Math.trunc(parsedBudget) : null,
+        budget: parsedBudget,
+        ...(shouldSendAddress
+          ? { address: { label: trimmedLabel, line1: trimmedLine1 } }
+          : {}),
       },
       'save-profile',
     );
-    setEditingProfile(false);
+    if (ok) {
+      setEditingProfile(false);
+    }
   }
 
   return (
@@ -140,21 +195,29 @@ export function CartPanel({ cart, profile, orders, onRefresh }: CartPanelProps) 
         </div>
 
         {!editingProfile && profile && (
-          <div className="mt-2.5 flex flex-wrap gap-1.5 text-xs">
-            <span className="rounded-full bg-stone-100 px-2.5 py-1 font-medium text-stone-800">
-              {profile.city}
-            </span>
-            <span className="rounded-full bg-emerald-50 px-2.5 py-1 font-medium text-emerald-800 uppercase">
-              {profile.diet}
-            </span>
-            <span className="rounded-full bg-amber-50 px-2.5 py-1 font-medium text-amber-800">
-              Budget: {profile.budget !== null ? `₹${profile.budget}` : 'None'}
-            </span>
-            {profile.allergens.map((a) => (
-              <span key={a} className="rounded-full bg-red-50 px-2.5 py-1 font-medium text-red-700">
-                No {a}
+          <div className="mt-2.5 space-y-2 text-xs">
+            <div className="flex flex-wrap gap-1.5">
+              <span className="rounded-full bg-stone-100 px-2.5 py-1 font-medium text-stone-800">
+                {profile.city}
               </span>
-            ))}
+              <span className="rounded-full bg-emerald-50 px-2.5 py-1 font-medium text-emerald-800 uppercase">
+                {profile.diet}
+              </span>
+              <span className="rounded-full bg-amber-50 px-2.5 py-1 font-medium text-amber-800">
+                Budget: {profile.budget !== null ? `₹${profile.budget}` : 'None'}
+              </span>
+              {profile.allergens.map((a) => (
+                <span key={a} className="rounded-full bg-red-50 px-2.5 py-1 font-medium text-red-700">
+                  No {a}
+                </span>
+              ))}
+            </div>
+            {address && (
+              <p className="text-[11px] text-stone-600">
+                <span className="font-semibold text-stone-700">{address.label}:</span>{' '}
+                {address.line1}
+              </p>
+            )}
           </div>
         )}
 
@@ -189,6 +252,31 @@ export function CartPanel({ cart, profile, orders, onRefresh }: CartPanelProps) 
                     </option>
                   ))}
                 </select>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-[90px_1fr] gap-2">
+              <label className="block">
+                <span className="font-medium text-stone-700">Label</span>
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={addressLabel}
+                  onChange={(e) => setAddressLabel(e.target.value)}
+                  placeholder="Home"
+                  className="mt-1 w-full rounded-lg border border-stone-300 px-2 py-1.5 text-stone-900"
+                />
+              </label>
+              <label className="block">
+                <span className="font-medium text-stone-700">Delivery Address</span>
+                <input
+                  type="text"
+                  maxLength={200}
+                  value={addressLine1}
+                  onChange={(e) => setAddressLine1(e.target.value)}
+                  placeholder="Street / landmark"
+                  className="mt-1 w-full rounded-lg border border-stone-300 px-2 py-1.5 text-stone-900"
+                />
               </label>
             </div>
 
@@ -381,8 +469,11 @@ export function CartPanel({ cart, profile, orders, onRefresh }: CartPanelProps) 
                   disabled={busyKey === 'raise-cap' || !capInput.trim()}
                   onClick={() => {
                     const n = Number(capInput.trim());
-                    if (!Number.isFinite(n) || n <= 0) return;
-                    void mutateJson('/api/cart/cap', 'PATCH', { maxTotal: Math.trunc(n) }, 'raise-cap');
+                    if (!Number.isInteger(n) || n <= 0) {
+                      setPanelError('Spending cap must be a positive whole rupee amount.');
+                      return;
+                    }
+                    void mutateJson('/api/cart/cap', 'PATCH', { maxTotal: n }, 'raise-cap');
                     setCapInput('');
                   }}
                   className="shrink-0 rounded bg-stone-900 px-2.5 py-1 text-xs font-semibold text-white hover:bg-stone-800 disabled:opacity-50"

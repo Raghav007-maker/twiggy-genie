@@ -6,10 +6,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 interface GenieChatProps {
   onToolActivity: () => Promise<void>;
+  cartVersion: number | null;
+  cartEmpty: boolean;
 }
 
 interface PreviewPayload {
   confirmationId: string;
+  expiresAt?: string;
+  cartVersion?: number;
   restaurant: { name: string; city: string };
   items: Array<{ dishId: string; name: string; quantity: number; lineTotal: number }>;
   total: number;
@@ -48,22 +52,54 @@ function getPendingPreview(messages: readonly UIMessage[]): PreviewPayload | nul
   return latestPreview;
 }
 
-export function GenieChat({ onToolActivity }: GenieChatProps) {
+export function GenieChat({ onToolActivity, cartVersion, cartEmpty }: GenieChatProps) {
   const [input, setInput] = useState('');
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
   const [highValueStepOneConfirmedId, setHighValueStepOneConfirmedId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const transport = useMemo(() => new DefaultChatTransport({ api: '/api/chat' }), []);
-  const { messages, sendMessage, status, error, setMessages } = useChat({
+  const { messages, sendMessage, regenerate, clearError, status, error, setMessages } = useChat({
     transport,
     onFinish: () => {
+      void onToolActivity();
+    },
+    onError: () => {
       void onToolActivity();
     },
   });
 
   const isBusy = status === 'submitted' || status === 'streaming';
-  const pendingPreview = useMemo(() => getPendingPreview(messages), [messages]);
+  const rawPendingPreview = useMemo(() => getPendingPreview(messages), [messages]);
+
+  useEffect(() => {
+    if (!rawPendingPreview?.expiresAt) return;
+    const expiryMs = new Date(rawPendingPreview.expiresAt).getTime();
+    const delay = Math.max(0, expiryMs - Date.now());
+    const timer = setTimeout(() => {
+      setNowMs(Date.now());
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [rawPendingPreview?.expiresAt]);
+
+  const pendingPreview = useMemo(() => {
+    if (!rawPendingPreview || cartEmpty) return null;
+    if (
+      typeof rawPendingPreview.cartVersion === 'number' &&
+      cartVersion !== null &&
+      rawPendingPreview.cartVersion !== cartVersion
+    ) {
+      return null;
+    }
+    if (
+      rawPendingPreview.expiresAt &&
+      nowMs >= new Date(rawPendingPreview.expiresAt).getTime()
+    ) {
+      return null;
+    }
+    return rawPendingPreview;
+  }, [rawPendingPreview, cartEmpty, cartVersion, nowMs]);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
@@ -281,9 +317,20 @@ export function GenieChat({ onToolActivity }: GenieChatProps) {
         )}
 
         {error && (
-          <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
-            {error.message || 'Something went wrong while talking to Genie.'}
-          </p>
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700" role="alert">
+            <span>{error.message || 'Something went wrong while talking to Genie.'}</span>
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => {
+                clearError();
+                void regenerate();
+              }}
+              className="shrink-0 rounded-lg border border-red-300 bg-white px-2.5 py-1 font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
+            >
+              Retry
+            </button>
+          </div>
         )}
       </div>
 

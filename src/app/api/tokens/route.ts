@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { getRequestUser, listUserTokens, mintUserToken } from '@/lib/core/auth';
 import { badRequest } from '@/lib/core/errors';
-import { errorJsonNoStore, jsonNoStore, parseJsonBody } from '@/lib/core/http';
+import { errorJsonNoStore, jsonNoStore, parseOptionalJsonBody } from '@/lib/core/http';
 
 const mintTokenSchema = z.object({
   label: z.string().trim().min(1).max(80).default('default'),
@@ -20,7 +20,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const { userId } = await getRequestUser(request);
-    const body = (await parseJsonBody(request)) ?? {};
+    const body = await parseOptionalJsonBody(request);
     const parsed = mintTokenSchema.safeParse(body);
     if (!parsed.success) {
       throw badRequest('INVALID_INPUT', 'Invalid token label.');

@@ -241,6 +241,7 @@ export async function previewOrder(
       confirmationId,
       expiresAt: expiresAt.toISOString(),
       cartHash,
+      cartVersion: cart.version,
       restaurant: {
         id: rest!.id,
         name: rest!.name,

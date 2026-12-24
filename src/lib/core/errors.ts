@@ -39,6 +39,16 @@ export function toSafeErrorPayload(error: unknown): {
   status: number;
   body: { error: { code: string; message: string; details?: Record<string, unknown> } };
 } {
+  // Never swallow Next.js internal control-flow errors (redirect, notFound, prerender bailouts).
+  if (
+    error instanceof Error &&
+    'digest' in error &&
+    typeof (error as { digest?: unknown }).digest === 'string' &&
+    (error as { digest: string }).digest.startsWith('NEXT_')
+  ) {
+    throw error;
+  }
+
   if (error instanceof AppError) {
     return {
       status: error.status,

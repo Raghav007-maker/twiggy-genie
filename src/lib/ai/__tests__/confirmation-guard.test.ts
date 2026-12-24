@@ -4,6 +4,7 @@ import {
   chatMessagesRequestSchema,
   extractLatestUserText,
   hasExplicitUserConfirmation,
+  trimChatHistoryForModel,
 } from '../confirmation-guard';
 
 function userMsg(text: string): UIMessage {
@@ -79,5 +80,19 @@ describe('Batch 1 confirmation parsing & chat payload validation', () => {
   it('extracts latest user text reliably', () => {
     const messages = [userMsg('first'), userMsg('Yes, confirm and place order')];
     expect(extractLatestUserText(messages)).toBe('Yes, confirm and place order');
+  });
+
+  it('trims chat history to bounded window starting on a user message', () => {
+    const history: UIMessage[] = [
+      userMsg('u1'),
+      { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: 'a1' }] },
+      userMsg('u2'),
+      { id: 'a2', role: 'assistant', parts: [{ type: 'text', text: 'a2' }] },
+      userMsg('u3'),
+    ];
+    const trimmed = trimChatHistoryForModel(history, 4);
+    expect(trimmed).toHaveLength(3);
+    expect(trimmed[0].role).toBe('user');
+    expect(trimmed.map((m) => m.id)).toEqual([history[2].id, 'a2', history[4].id]);
   });
 });

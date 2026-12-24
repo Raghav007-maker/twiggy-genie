@@ -1,6 +1,7 @@
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { NextResponse } from 'next/server';
 import { authenticateBearerToken } from '@/lib/core/auth';
+import { AppError } from '@/lib/core/errors';
 import { errorJsonNoStore, NO_STORE_HEADERS } from '@/lib/core/http';
 import { createTwiggyMcpServer } from '@/lib/mcp/server';
 
@@ -25,17 +26,24 @@ async function handleMcpRequest(request: Request): Promise<Response> {
     const auth = await authenticateBearerToken(request.headers.get('authorization'));
     userId = auth.userId;
   } catch (error) {
-    const errRes = errorJsonNoStore(error);
-    return NextResponse.json(await errRes.json(), {
-      status: 401,
-      headers: UNAUTHENTICATED_HEADERS,
-    });
+    if (error instanceof AppError && error.status === 401) {
+      const errRes = errorJsonNoStore(error);
+      return NextResponse.json(await errRes.json(), {
+        status: 401,
+        headers: UNAUTHENTICATED_HEADERS,
+      });
+    }
+    return errorJsonNoStore(error);
   }
 
-  // Fresh stateless handler + McpServer per authenticated request (zero cross-user state).
-  const handler = createMcpHandler(() => createTwiggyMcpServer(userId));
-  const response = await handler.fetch(request);
-  return withNoStore(response);
+  try {
+    // Fresh stateless handler + McpServer per authenticated request (zero cross-user state).
+    const handler = createMcpHandler(() => createTwiggyMcpServer(userId));
+    const response = await handler.fetch(request);
+    return withNoStore(response);
+  } catch (error) {
+    return errorJsonNoStore(error);
+  }
 }
 
 export async function POST(request: Request) {

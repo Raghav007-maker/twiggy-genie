@@ -10,6 +10,7 @@ import {
   chatMessagesRequestSchema,
   extractLatestUserText,
   hasExplicitUserConfirmation,
+  trimChatHistoryForModel,
 } from '@/lib/ai/confirmation-guard';
 import { buildGenieSystemPrompt, createGenieMcpSession } from '@/lib/ai/genie';
 import {
@@ -104,6 +105,7 @@ export async function POST(request: Request) {
     };
 
     const modelId = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+    const historyForModel = trimChatHistoryForModel(messages, 16);
 
     const result = streamText({
       model: google(modelId),
@@ -114,9 +116,10 @@ export async function POST(request: Request) {
         budget: profile.budget,
         addressLine1: address.line1,
       }),
-      messages: await convertToModelMessages(messages),
+      messages: await convertToModelMessages(historyForModel),
       tools: mcpSession.tools,
       stopWhen: isStepCount(8),
+      timeout: { totalMs: 45_000 },
       onFinish: () => {
         void runCleanup();
       },
@@ -129,7 +132,12 @@ export async function POST(request: Request) {
     });
 
     return createUIMessageStreamResponse({
-      stream: result.toUIMessageStream(),
+      stream: result.toUIMessageStream({
+        onError: (err) => {
+          console.error('[chat] stream error:', err instanceof Error ? err.message : err);
+          return 'Genie could not complete that response. Please retry.';
+        },
+      }),
       headers: {
         'Cache-Control': 'no-store',
       },

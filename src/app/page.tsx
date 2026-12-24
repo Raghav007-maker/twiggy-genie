@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AuthCard } from '@/components/auth-card';
 import {
+  type AddressSnapshot,
   CartPanel,
   type CartSnapshot,
   type OrderSummary,
@@ -15,64 +16,55 @@ export default function HomePage() {
   const { data: session, isPending, refetch: refetchSession } = authClient.useSession();
   const [cart, setCart] = useState<CartSnapshot | null>(null);
   const [profile, setProfile] = useState<ProfileSnapshot | null>(null);
+  const [address, setAddress] = useState<AddressSnapshot | null>(null);
   const [orders, setOrders] = useState<OrderSummary[]>([]);
 
   const refreshWorkspace = useCallback(async () => {
-    const [cartRes, profileRes, ordersRes] = await Promise.all([
-      fetch('/api/cart', { cache: 'no-store' }),
-      fetch('/api/profile', { cache: 'no-store' }),
-      fetch('/api/orders', { cache: 'no-store' }),
-    ]);
+    try {
+      const [cartRes, profileRes, ordersRes] = await Promise.all([
+        fetch('/api/cart', { cache: 'no-store' }),
+        fetch('/api/profile', { cache: 'no-store' }),
+        fetch('/api/orders', { cache: 'no-store' }),
+      ]);
 
-    if (cartRes.ok) {
-      setCart((await cartRes.json()) as CartSnapshot);
-    }
-    if (profileRes.ok) {
-      const p = (await profileRes.json()) as { profile: ProfileSnapshot };
-      setProfile(p.profile);
-    }
-    if (ordersRes.ok) {
-      const o = (await ordersRes.json()) as { orders: OrderSummary[] };
-      setOrders(o.orders ?? []);
+      if (cartRes.ok) {
+        setCart((await cartRes.json()) as CartSnapshot);
+      }
+      if (profileRes.ok) {
+        const p = (await profileRes.json()) as {
+          profile: ProfileSnapshot;
+          address: AddressSnapshot;
+        };
+        setProfile(p.profile);
+        setAddress(p.address ?? null);
+      }
+      if (ordersRes.ok) {
+        const o = (await ordersRes.json()) as { orders: OrderSummary[] };
+        setOrders(o.orders ?? []);
+      }
+    } catch {
+      // Transient network errors will be retried on next user action or poll.
     }
   }, []);
 
   useEffect(() => {
     if (!session?.user) return;
     let cancelled = false;
-
-    async function loadInitialWorkspace() {
-      const [cartRes, profileRes, ordersRes] = await Promise.all([
-        fetch('/api/cart', { cache: 'no-store' }),
-        fetch('/api/profile', { cache: 'no-store' }),
-        fetch('/api/orders', { cache: 'no-store' }),
-      ]);
+    async function init() {
+      await refreshWorkspace();
       if (cancelled) return;
-
-      if (cartRes.ok) {
-        const cartData = (await cartRes.json()) as CartSnapshot;
-        if (!cancelled) setCart(cartData);
-      }
-      if (profileRes.ok) {
-        const profileData = (await profileRes.json()) as { profile: ProfileSnapshot };
-        if (!cancelled) setProfile(profileData.profile);
-      }
-      if (ordersRes.ok) {
-        const ordersData = (await ordersRes.json()) as { orders: OrderSummary[] };
-        if (!cancelled) setOrders(ordersData.orders ?? []);
-      }
     }
-
-    void loadInitialWorkspace();
+    void init();
     return () => {
       cancelled = true;
     };
-  }, [session?.user]);
+  }, [session?.user, refreshWorkspace]);
 
   async function handleSignOut() {
     await authClient.signOut();
     setCart(null);
     setProfile(null);
+    setAddress(null);
     setOrders([]);
     await refetchSession();
   }
@@ -119,10 +111,15 @@ export default function HomePage() {
           />
         ) : (
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_360px]">
-            <GenieChat onToolActivity={refreshWorkspace} />
+            <GenieChat
+              onToolActivity={refreshWorkspace}
+              cartVersion={cart?.version ?? null}
+              cartEmpty={!cart || cart.items.length === 0}
+            />
             <CartPanel
               cart={cart}
               profile={profile}
+              address={address}
               orders={orders}
               onRefresh={refreshWorkspace}
             />

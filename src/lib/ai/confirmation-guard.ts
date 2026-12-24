@@ -67,3 +67,22 @@ export function extractLatestUserText(messages: readonly UIMessage[]): string {
   }
   return '';
 }
+
+/**
+ * Trims chat history sent to the LLM to the most recent `maxCount` messages,
+ * advancing to the first `user` message so model turn ordering stays valid.
+ */
+export function trimChatHistoryForModel<T extends { role: string }>(
+  messages: readonly T[],
+  maxCount = 16,
+): T[] {
+  if (messages.length <= maxCount) {
+    return [...messages];
+  }
+  const sliced = messages.slice(-maxCount);
+  const firstUserIdx = sliced.findIndex((m) => m.role === 'user');
+  if (firstUserIdx > 0) {
+    return sliced.slice(firstUserIdx);
+  }
+  return sliced;
+}

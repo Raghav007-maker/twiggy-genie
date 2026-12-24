@@ -1,19 +1,12 @@
 import { getRequestUser } from '@/lib/core/auth';
 import { searchRestaurants, searchRestaurantsSchema } from '@/lib/core/catalogue';
 import { badRequest } from '@/lib/core/errors';
-import { errorJsonNoStore, jsonNoStore } from '@/lib/core/http';
-
-function parseOptionalInt(value: string | null): number | undefined {
-  if (value === null || value === '') return undefined;
-  const n = Number(value);
-  return Number.isFinite(n) ? Math.trunc(n) : undefined;
-}
-
-function parseOptionalFloat(value: string | null): number | undefined {
-  if (value === null || value === '') return undefined;
-  const n = Number(value);
-  return Number.isFinite(n) ? n : undefined;
-}
+import {
+  errorJsonNoStore,
+  jsonNoStore,
+  parseQueryBoolean,
+  parseQueryNumber,
+} from '@/lib/core/http';
 
 export async function GET(request: Request) {
   try {
@@ -30,16 +23,16 @@ export async function GET(request: Request) {
       query: sp.get('q') ?? undefined,
       cuisine: sp.get('cuisine') ?? undefined,
       city: sp.get('city') ?? undefined,
-      maxPrice: parseOptionalInt(sp.get('maxPrice')),
-      minRating: parseOptionalFloat(sp.get('minRating')),
-      maxEtaMinutes: parseOptionalInt(sp.get('maxEta')),
-      spiceMin: parseOptionalInt(sp.get('spiceMin')),
-      spiceMax: parseOptionalInt(sp.get('spiceMax')),
+      maxPrice: parseQueryNumber(sp.get('maxPrice')),
+      minRating: parseQueryNumber(sp.get('minRating')),
+      maxEtaMinutes: parseQueryNumber(sp.get('maxEta')),
+      spiceMin: parseQueryNumber(sp.get('spiceMin')),
+      spiceMax: parseQueryNumber(sp.get('spiceMax')),
       category: sp.get('category') ?? undefined,
       excludeAllergens,
-      includeClosed: sp.get('includeClosed') === 'true' ? true : undefined,
-      limit: parseOptionalInt(sp.get('limit')) ?? 5,
-      dishesPerRestaurant: parseOptionalInt(sp.get('dishesPerRestaurant')) ?? 4,
+      includeClosed: parseQueryBoolean(sp.get('includeClosed')),
+      limit: parseQueryNumber(sp.get('limit')) ?? 5,
+      dishesPerRestaurant: parseQueryNumber(sp.get('dishesPerRestaurant')) ?? 4,
     });
 
     if (!parsed.success) {
