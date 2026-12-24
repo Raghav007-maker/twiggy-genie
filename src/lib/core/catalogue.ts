@@ -1,7 +1,8 @@
 import { and, asc, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '@/lib/db';
-import { carts, dishes, restaurants } from '@/lib/db/schema';
+import { dishes, restaurants } from '@/lib/db/schema';
+import { getOrCreateCart } from './cart';
 import { DISH_CATEGORIES, type DishCategory } from './categories';
 import { isEnforceOpenHours } from './config';
 import { notFound } from './errors';
@@ -79,14 +80,13 @@ const safeDishColumns = {
   rating: dishes.rating,
 };
 
-async function getEffectiveAllergens(userId: string, extraAllergens?: readonly string[]) {
+async function getEffectiveAllergens(
+  userId: string,
+  extraAllergens: readonly string[] | undefined,
+  now: Date,
+) {
   const { profile, address } = await getUserProfileAndAddress(userId);
-  const db = getDb();
-  const [cart] = await db
-    .select({ excludedAllergens: carts.excludedAllergens, maxTotal: carts.maxTotal })
-    .from(carts)
-    .where(eq(carts.userId, userId))
-    .limit(1);
+  const cart = await getOrCreateCart(userId, now);
 
   return {
     profile,
@@ -116,6 +116,7 @@ export async function searchRestaurants(
   const { profile, address, effectiveAllergens } = await getEffectiveAllergens(
     userId,
     params.excludeAllergens,
+    now,
   );
 
   const targetCity = params.city ?? address.city;
@@ -272,6 +273,7 @@ export async function getMenu(
   const { profile, address, effectiveAllergens } = await getEffectiveAllergens(
     userId,
     filters.excludeAllergens,
+    now,
   );
 
   const db = getDb();

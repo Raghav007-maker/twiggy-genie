@@ -504,4 +504,43 @@ describe.skipIf(!hasTestDb)('Phase 2 commerce integration (Neon test branch)', (
       expect(r.matchingDishes.length).toBeLessThanOrEqual(4);
     }
   }, 30_000);
+
+  it('clears maxTotal after 30 minutes on an empty cart while keeping excludedAllergens, and preserves both before 30 minutes', async () => {
+    const u = await makeEvalUser({ diet: 'veg', allergens: [], city: 'Bengaluru' });
+    const t0 = istDate(2026, 12, 22, 13, 0);
+
+    // Add item with maxTotal: 500 and excluded allergen 'soy', then empty the cart
+    await addToCart(
+      u.userId,
+      { dishId: 'D0001', quantity: 1, mode: 'set', maxTotal: 500, excludeAllergens: ['soy'] },
+      { now: t0, enforceOpenHours: true },
+    );
+    const emptied = await addToCart(
+      u.userId,
+      { dishId: 'D0001', quantity: 0, mode: 'set' },
+      { now: t0, enforceOpenHours: true },
+    );
+    expect(emptied.items).toHaveLength(0);
+    expect(emptied.maxTotal).toBe(500);
+    expect(emptied.excludedAllergens).toEqual(['soy']);
+
+    // Before 30 minutes (29m later): both maxTotal and excludedAllergens remain
+    const at29m = new Date(t0.getTime() + 29 * 60 * 1000);
+    const cart29 = await viewCart(u.userId, { now: at29m, enforceOpenHours: true });
+    expect(cart29.maxTotal).toBe(500);
+    expect(cart29.excludedAllergens).toEqual(['soy']);
+
+    // Search path before 30m also keeps excludedAllergens
+    const search29 = await searchRestaurants(u.userId, { limit: 5, dishesPerRestaurant: 4 }, { now: at29m, enforceOpenHours: true });
+    expect(search29.excludedAllergens).toEqual(['soy']);
+
+    // After 30 minutes (31m later): search path resets maxTotal to null while keeping excludedAllergens
+    const at31m = new Date(t0.getTime() + 31 * 60 * 1000);
+    const search31 = await searchRestaurants(u.userId, { limit: 5, dishesPerRestaurant: 4 }, { now: at31m, enforceOpenHours: true });
+    expect(search31.excludedAllergens).toEqual(['soy']);
+
+    const cart31 = await viewCart(u.userId, { now: at31m, enforceOpenHours: true });
+    expect(cart31.maxTotal).toBeNull();
+    expect(cart31.excludedAllergens).toEqual(['soy']);
+  }, 30_000);
 });

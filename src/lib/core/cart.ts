@@ -1,10 +1,15 @@
 import crypto from 'node:crypto';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, isNotNull, isNull, lt, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '@/lib/db';
 import { cartItems, carts, dishes, restaurants } from '@/lib/db/schema';
 import type { ClockOptions } from './catalogue';
-import { HIGH_VALUE_THRESHOLD, isEnforceOpenHours, MAX_ITEM_QUANTITY } from './config';
+import {
+  HIGH_VALUE_THRESHOLD,
+  IDLE_CART_CAP_TTL_MS,
+  isEnforceOpenHours,
+  MAX_ITEM_QUANTITY,
+} from './config';
 import { badRequest, conflict, notFound } from './errors';
 import { getUserAddressForOrder, getUserProfileAndAddress } from './profile';
 import {
@@ -32,8 +37,11 @@ export const raiseCartCapSchema = z.object({
   maxTotal: z.number().int().positive().max(1_000_000).nullable(),
 });
 
-/** Ensures every user has exactly one active cart row. */
-export async function getOrCreateCart(userId: string) {
+/**
+ * Ensures every user has exactly one active cart row, and resets stale `max_total`
+ * when the cart is empty and untouched for more than 30 minutes (preserving `excluded_allergens`).
+ */
+export async function getOrCreateCart(userId: string, now: Date = new Date()) {
   const db = getDb();
   let [cart] = await db.select().from(carts).where(eq(carts.userId, userId)).limit(1);
   if (!cart) {
@@ -50,6 +58,32 @@ export async function getOrCreateCart(userId: string) {
       .onConflictDoNothing();
     [cart] = await db.select().from(carts).where(eq(carts.userId, userId)).limit(1);
   }
+
+  if (cart && cart.restaurantId === null && cart.maxTotal !== null) {
+    const cutoff = new Date(now.getTime() - IDLE_CART_CAP_TTL_MS);
+    if (cart.updatedAt < cutoff) {
+      const [resetCart] = await db
+        .update(carts)
+        .set({
+          maxTotal: null,
+          version: sql`${carts.version} + 1`,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(carts.id, cart.id),
+            isNull(carts.restaurantId),
+            isNotNull(carts.maxTotal),
+            lt(carts.updatedAt, cutoff),
+          ),
+        )
+        .returning();
+      if (resetCart) {
+        cart = resetCart;
+      }
+    }
+  }
+
   return cart;
 }
 
@@ -59,10 +93,10 @@ export async function viewCart(
   opts: ClockOptions & { addressId?: string } = {},
 ) {
   const db = getDb();
-  const cart = await getOrCreateCart(userId);
+  const now = opts.now ?? new Date();
+  const cart = await getOrCreateCart(userId, now);
   const { profile } = await getUserProfileAndAddress(userId);
   const address = await getUserAddressForOrder(userId, opts.addressId);
-  const now = opts.now ?? new Date();
   const enforceOpenHours = opts.enforceOpenHours ?? isEnforceOpenHours();
 
   const itemRows = await db
@@ -218,7 +252,7 @@ export async function addToCart(
   const now = clock.now ?? new Date();
   const enforceOpenHours = clock.enforceOpenHours ?? isEnforceOpenHours();
   const { profile, address } = await getUserProfileAndAddress(userId);
-  const cartRow = await getOrCreateCart(userId);
+  const cartRow = await getOrCreateCart(userId, now);
 
   // 1. Lock the cart row and atomically persist monotonic limits FIRST so parallel
   //    calls keep every allergen / lowest cap, and rejected dishes keep those limits active.

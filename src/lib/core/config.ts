@@ -15,6 +15,9 @@ export const DELIVERY_SPEED_KMH = 20;
 /** Confirmation token lifetime: 10 minutes. */
 export const CONFIRMATION_TTL_MS = 10 * 60 * 1000;
 
+/** Idle empty-cart max_total cap lifetime: 30 minutes. */
+export const IDLE_CART_CAP_TTL_MS = 30 * 60 * 1000;
+
 /** Orders strictly above ₹2,000 require a second confirmation. */
 export const HIGH_VALUE_THRESHOLD = 2000;
 
