@@ -20,6 +20,8 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 
 Act as a senior full-stack and AI engineer. Deadline: **Sun 27 Dec 2026, 11:59 PM IST**. Score is 50% project and 50% walkthrough of the code, so the owner must understand what you write.
 
+**Always read `AGENTS.md` at the start of every task**, follow its rules, and automatically invoke the relevant installed skills and plugins whenever a task requires them.
+
 `plan.md` holds the decisions. Read it before each phase. If code, plan and this file disagree, stop and ask. Do not upgrade dependencies before submission.
 
 ## 1. Working loop
@@ -68,14 +70,19 @@ Never weaken, skip or delete a test to make it pass.
 
 ## 5. Skills and security audit
 
-Before a task, check which installed skills fit, read their instructions, and use only those that help. Say which you used. If one is missing, say so and continue; never claim to have run it.
+Before every task, automatically check which installed skills and plugins fit, read their `SKILL.md` instructions, and use them as required. Say which ones you used. If one is missing, say so and continue; never claim to have run it.
 
-| When | Skill |
+| When | Skill / Plugin |
 |---|---|
-| Any UI | `frontend-design` |
+| Any UI / frontend / styling | `designing-and-auditing-ui`, `react-best-practices` |
+| Genie AI SDK / streaming / tools | `ai-sdk`, `ai-gateway`, `ai-architect` (subagent) |
 | Genie system prompt | `prompt-builder` |
-| After each phase | `code-review`, `vibe-security-audit` |
-| Phase verification | `gsd-core` review and verification tools |
+| Vercel deploy / env / logs / perf | `vercel-cli`, `deployments-cicd`, `env-vars`, `vercel-functions`, `verification`, `deployment-expert` / `performance-optimizer` (subagents) |
+| Neon database / branches / SQL | `Neon` MCP server (`list_branches`, `create_branch`, `run_sql`, etc.) |
+| Debugging / TDD / verification | `systematic-debugging`, `test-driven-development`, `verification-before-completion` |
+| After each phase | `code-review-cmd-code-review`, `vibe-security-audit` |
+| Phase verification & audits | `gsd-core` (`gsd-verify-work`, `gsd-code-review`, `gsd-security-auditor`, `gsd-nyquist-auditor`) |
+| Browser / live UI testing | `browser` (subagent) |
 | Diagram | `excalidraw` |
 | README, WALKTHROUGH | `humanizer` |
 
@@ -106,7 +113,9 @@ List findings with severity, file, how to reproduce, and fix. Mark each **confir
 
 ## 8. WALKTHROUGH.md (after each phase)
 
-Plain spoken English, about the code as built: what I built, one request traced through real files, why this choice and one rejected alternative, what can still go wrong, three likely questions with answers. The file is git-ignored; do not force-add it.
+**You must update `WALKTHROUGH.md` after completing every phase** (before wrapping up the phase report).
+
+Write in plain spoken English, about the code as built: what I built, one request traced through real files, why this choice and one rejected alternative, what can still go wrong, three likely questions with answers. The file is git-ignored; do not force-add it.
 
 Keep answers current for: why the confirmation id lives in code, how the agent decides to ask or act, and one real eval failure with its fix.
 
