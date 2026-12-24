@@ -1,68 +1,133 @@
-import Image from "next/image";
+'use client';
 
-export default function Home() {
+import { useCallback, useEffect, useState } from 'react';
+import { AuthCard } from '@/components/auth-card';
+import {
+  CartPanel,
+  type CartSnapshot,
+  type OrderSummary,
+  type ProfileSnapshot,
+} from '@/components/cart-panel';
+import { GenieChat } from '@/components/genie-chat';
+import { authClient } from '@/lib/auth-client';
+
+export default function HomePage() {
+  const { data: session, isPending, refetch: refetchSession } = authClient.useSession();
+  const [cart, setCart] = useState<CartSnapshot | null>(null);
+  const [profile, setProfile] = useState<ProfileSnapshot | null>(null);
+  const [orders, setOrders] = useState<OrderSummary[]>([]);
+
+  const refreshWorkspace = useCallback(async () => {
+    const [cartRes, profileRes, ordersRes] = await Promise.all([
+      fetch('/api/cart', { cache: 'no-store' }),
+      fetch('/api/profile', { cache: 'no-store' }),
+      fetch('/api/orders', { cache: 'no-store' }),
+    ]);
+
+    if (cartRes.ok) {
+      setCart((await cartRes.json()) as CartSnapshot);
+    }
+    if (profileRes.ok) {
+      const p = (await profileRes.json()) as { profile: ProfileSnapshot };
+      setProfile(p.profile);
+    }
+    if (ordersRes.ok) {
+      const o = (await ordersRes.json()) as { orders: OrderSummary[] };
+      setOrders(o.orders ?? []);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!session?.user) return;
+    let cancelled = false;
+
+    async function loadInitialWorkspace() {
+      const [cartRes, profileRes, ordersRes] = await Promise.all([
+        fetch('/api/cart', { cache: 'no-store' }),
+        fetch('/api/profile', { cache: 'no-store' }),
+        fetch('/api/orders', { cache: 'no-store' }),
+      ]);
+      if (cancelled) return;
+
+      if (cartRes.ok) {
+        const cartData = (await cartRes.json()) as CartSnapshot;
+        if (!cancelled) setCart(cartData);
+      }
+      if (profileRes.ok) {
+        const profileData = (await profileRes.json()) as { profile: ProfileSnapshot };
+        if (!cancelled) setProfile(profileData.profile);
+      }
+      if (ordersRes.ok) {
+        const ordersData = (await ordersRes.json()) as { orders: OrderSummary[] };
+        if (!cancelled) setOrders(ordersData.orders ?? []);
+      }
+    }
+
+    void loadInitialWorkspace();
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.user]);
+
+  async function handleSignOut() {
+    await authClient.signOut();
+    setCart(null);
+    setProfile(null);
+    setOrders([]);
+    await refetchSession();
+  }
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <div className="min-h-screen bg-stone-100 text-stone-900">
+      <nav className="border-b border-stone-200 bg-white">
+        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-orange-600 text-sm font-bold text-white">
+              TG
+            </span>
+            <div>
+              <span className="text-sm font-bold tracking-tight text-stone-900">Twiggy Genie</span>
+              <span className="ml-2 rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-600">
+                Safe AI Ordering
+              </span>
+            </div>
+          </div>
+
+          {session?.user && (
+            <div className="flex items-center gap-3 text-xs">
+              <span className="hidden text-stone-600 sm:inline">{session.user.email}</span>
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                className="rounded-lg border border-stone-200 px-3 py-1.5 font-medium text-stone-700 hover:bg-stone-50"
+              >
+                Sign out
+              </button>
+            </div>
+          )}
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
+      </nav>
+
+      <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6">
+        {isPending ? (
+          <div className="mt-16 text-center text-sm text-stone-500">Loading workspace...</div>
+        ) : !session?.user ? (
+          <AuthCard
+            onAuthenticated={() => {
+              void refetchSession();
+            }}
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_360px]">
+            <GenieChat onToolActivity={refreshWorkspace} />
+            <CartPanel
+              cart={cart}
+              profile={profile}
+              orders={orders}
+              onRefresh={refreshWorkspace}
             />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
+          </div>
+        )}
       </main>
     </div>
   );

@@ -33,3 +33,5 @@ export async function PUT(request: Request) {
     return errorJsonNoStore(error);
   }
 }
+
+export const PATCH = PUT;
