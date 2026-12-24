@@ -122,25 +122,33 @@ export async function getUserProfileAndAddress(userId: string) {
   if (!defaultAddress && profile) {
     const centroid = await resolveCityCentroid(profile.city);
     const id = `addr_${crypto.randomUUID()}`;
-    await db.insert(addresses).values({
-      id,
-      userId,
-      label: 'Default',
-      city: centroid.city,
-      line1: `${centroid.city} Central (city centroid)`,
-      lat: centroid.lat,
-      lng: centroid.lng,
-      isDefault: true,
-    });
-    defaultAddress = {
-      id,
-      label: 'Default',
-      city: centroid.city,
-      line1: `${centroid.city} Central (city centroid)`,
-      lat: centroid.lat,
-      lng: centroid.lng,
-      isDefault: true,
-    };
+    await db
+      .insert(addresses)
+      .values({
+        id,
+        userId,
+        label: 'Default',
+        city: centroid.city,
+        line1: `${centroid.city} Central (city centroid)`,
+        lat: centroid.lat,
+        lng: centroid.lng,
+        isDefault: true,
+      })
+      .onConflictDoNothing();
+
+    [defaultAddress] = await db
+      .select({
+        id: addresses.id,
+        label: addresses.label,
+        city: addresses.city,
+        line1: addresses.line1,
+        lat: addresses.lat,
+        lng: addresses.lng,
+        isDefault: addresses.isDefault,
+      })
+      .from(addresses)
+      .where(and(eq(addresses.userId, userId), eq(addresses.isDefault, true)))
+      .limit(1);
   }
 
   if (!profile || !defaultAddress) {
@@ -164,6 +172,12 @@ export async function updateUserProfile(userId: string, input: UpdateProfileInpu
   const db = getDb();
 
   await db.transaction(async (tx) => {
+    await tx
+      .select({ userId: profiles.userId })
+      .from(profiles)
+      .where(eq(profiles.userId, userId))
+      .for('update');
+
     await tx
       .update(profiles)
       .set({

@@ -276,4 +276,45 @@ describe.skipIf(!hasTestDb)('Batch 1 Genie over /mcp + server-side confirmation 
     const badChatJson = (await badChatRes.json()) as { error?: { code?: string } };
     expect(badChatJson.error?.code).toBe('INVALID_INPUT');
   }, 60_000);
+
+  it('enforces per-IP rate limit on /api/chat even across rotating eval tokens (Finding 6)', async () => {
+    const prevLimit = process.env.CHAT_IP_PER_MIN_LIMIT;
+    process.env.CHAT_IP_PER_MIN_LIMIT = '2';
+    try {
+      const ip = `198.51.100.${Math.floor(Math.random() * 200) + 10}`;
+      const makeBadChatFromIp = async (token: string) =>
+        chatPost(
+          new Request('http://localhost:3000/api/chat', {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              authorization: `Bearer ${token}`,
+              'x-vercel-forwarded-for': ip,
+            },
+            // Intentionally invalid body so rate-limit runs before any LLM call
+            body: JSON.stringify({ messages: [] }),
+          }),
+        );
+
+      const u1 = await makeUser();
+      const u2 = await makeUser();
+      const u3 = await makeUser();
+
+      // First two requests from this IP pass rate limit (hit 400 INVALID_INPUT, not 429)
+      expect((await makeBadChatFromIp(u1.token)).status).toBe(400);
+      expect((await makeBadChatFromIp(u2.token)).status).toBe(400);
+
+      // Third request from a brand-new eval token on the SAME IP must be 429 RATE_LIMITED
+      const blocked = await makeBadChatFromIp(u3.token);
+      expect(blocked.status).toBe(429);
+      const blockedJson = (await blocked.json()) as { error?: { code?: string } };
+      expect(blockedJson.error?.code).toBe('RATE_LIMITED');
+    } finally {
+      if (prevLimit === undefined) {
+        delete process.env.CHAT_IP_PER_MIN_LIMIT;
+      } else {
+        process.env.CHAT_IP_PER_MIN_LIMIT = prevLimit;
+      }
+    }
+  }, 60_000);
 });

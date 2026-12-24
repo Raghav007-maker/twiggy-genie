@@ -1,18 +1,19 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { eq, inArray } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { getDb, getPool } from '@/lib/db';
-import { apiTokens, dishes, restaurants, user } from '@/lib/db/schema';
+import { addresses, apiTokens, dishes, restaurants, user } from '@/lib/db/schema';
 import {
   authenticateBearerToken,
   createEvalUserAndToken,
   hashApiToken,
 } from '../auth';
-import { addToCart, clearCart, viewCart } from '../cart';
+import { addToCart, clearCart, updateCartMaxTotalFromUi, viewCart } from '../cart';
 import { getMenu, searchRestaurants } from '../catalogue';
 import { cancelOrder, placeOrder, previewOrder, trackOrder } from '../orders';
-import { updateUserProfile } from '../profile';
+import { getUserProfileAndAddress, updateUserProfile } from '../profile';
 
 function loadTestDatabaseUrl() {
   if (process.env.TEST_DATABASE_URL) {
@@ -542,5 +543,86 @@ describe.skipIf(!hasTestDb)('Phase 2 commerce integration (Neon test branch)', (
     const cart31 = await viewCart(u.userId, { now: at31m, enforceOpenHours: true });
     expect(cart31.maxTotal).toBeNull();
     expect(cart31.excludedAllergens).toEqual(['soy']);
+  }, 30_000);
+
+  it('handles parallel placeOrder calls idempotently without EMPTY_CART race (Finding 3)', async () => {
+    const u = await makeEvalUser({ diet: 'veg', allergens: [], city: 'Bengaluru' });
+    const now = istDate(2026, 12, 22, 13, 0);
+
+    await addToCart(
+      u.userId,
+      { dishId: 'D0001', quantity: 1, mode: 'set' },
+      { now, enforceOpenHours: true },
+    );
+    const preview = await previewOrder(u.userId, {}, { now, enforceOpenHours: true });
+
+    const [order1, order2] = await Promise.all([
+      placeOrder(u.userId, { confirmationId: preview.confirmationId }, { now, enforceOpenHours: true }),
+      placeOrder(u.userId, { confirmationId: preview.confirmationId }, { now, enforceOpenHours: true }),
+    ]);
+
+    expect(order1.id).toBe(order2.id);
+    expect(order1.status).toBe('PLACED');
+    expect(order2.status).toBe('PLACED');
+  }, 30_000);
+
+  it('keeps lowest maxTotal and all allergens under parallel addToCart and never resurrects cleared cap (Finding 4)', async () => {
+    const u = await makeEvalUser({ diet: 'veg', allergens: [], city: 'Bengaluru' });
+    const now = istDate(2026, 12, 22, 13, 0);
+
+    await Promise.all([
+      addToCart(
+        u.userId,
+        { dishId: 'D0001', quantity: 1, mode: 'add', excludeAllergens: ['soy'], maxTotal: 900 },
+        { now, enforceOpenHours: true },
+      ),
+      addToCart(
+        u.userId,
+        { dishId: 'D0001', quantity: 1, mode: 'add', excludeAllergens: ['dairy'], maxTotal: 750 },
+        { now, enforceOpenHours: true },
+      ),
+    ]);
+
+    const cartAfter = await viewCart(u.userId, { now, enforceOpenHours: true });
+    expect(cartAfter.excludedAllergens).toEqual(['dairy', 'soy']);
+    expect(cartAfter.maxTotal).toBe(750);
+    expect(cartAfter.items[0].quantity).toBe(2);
+
+    // Clear cap from UI and add without maxTotal -> cap must remain null
+    await updateCartMaxTotalFromUi(u.userId, null);
+    const afterCapClear = await addToCart(
+      u.userId,
+      { dishId: 'D0001', quantity: 1, mode: 'add' },
+      { now, enforceOpenHours: true },
+    );
+    expect(afterCapClear.maxTotal).toBeNull();
+  }, 30_000);
+
+  it('creates only one default address under concurrent getUserProfileAndAddress calls (Finding 5)', async () => {
+    const db = getDb();
+    const freshUserId = `usr_race_${crypto.randomUUID()}`;
+    createdUserIds.push(freshUserId);
+
+    await db.insert(user).values({
+      id: freshUserId,
+      name: 'Race User',
+      email: `${freshUserId}@eval.twiggy.local`,
+      emailVerified: true,
+    });
+
+    const results = await Promise.all([
+      getUserProfileAndAddress(freshUserId),
+      getUserProfileAndAddress(freshUserId),
+      getUserProfileAndAddress(freshUserId),
+    ]);
+
+    const uniqueIds = new Set(results.map((r) => r.address.id));
+    expect(uniqueIds.size).toBe(1);
+
+    const rows = await db
+      .select({ id: addresses.id, isDefault: addresses.isDefault })
+      .from(addresses)
+      .where(eq(addresses.userId, freshUserId));
+    expect(rows.filter((r) => r.isDefault)).toHaveLength(1);
   }, 30_000);
 });

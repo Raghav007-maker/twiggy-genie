@@ -233,9 +233,57 @@ export async function viewCart(
   };
 }
 
+async function persistMonotonicLimits(
+  cartId: string,
+  input: Pick<AddToCartInput, 'excludeAllergens' | 'maxTotal'>,
+  now: Date,
+) {
+  if (!input.excludeAllergens?.length && input.maxTotal === undefined) return;
+  const db = getDb();
+  await db.transaction(async (tx) => {
+    const [locked] = await tx
+      .select({
+        id: carts.id,
+        excludedAllergens: carts.excludedAllergens,
+        maxTotal: carts.maxTotal,
+      })
+      .from(carts)
+      .where(eq(carts.id, cartId))
+      .for('update');
+
+    const nextExcludedAllergens = input.excludeAllergens?.length
+      ? normalizeAllergens([...locked.excludedAllergens, ...input.excludeAllergens])
+      : locked.excludedAllergens;
+
+    const nextMaxTotal =
+      input.maxTotal !== undefined
+        ? locked.maxTotal === null
+          ? input.maxTotal
+          : Math.min(locked.maxTotal, input.maxTotal)
+        : locked.maxTotal;
+
+    const changed =
+      nextMaxTotal !== locked.maxTotal ||
+      JSON.stringify(nextExcludedAllergens) !== JSON.stringify(locked.excludedAllergens);
+
+    if (changed) {
+      await tx
+        .update(carts)
+        .set({
+          excludedAllergens: nextExcludedAllergens,
+          maxTotal: nextMaxTotal,
+          version: sql`${carts.version} + 1`,
+          updatedAt: now,
+        })
+        .where(eq(carts.id, locked.id));
+    }
+  });
+}
+
 /**
  * Adds, updates, or removes a dish in the user's cart with all safety guardrails enforced in code:
- * - Row-locks the cart (`FOR UPDATE`) so parallel updates cannot drop allergens or raise `maxTotal`.
+ * - Row-locks the cart (`FOR UPDATE`) inside one atomic transaction so parallel updates
+ *   never drop allergens, raise `maxTotal`, or resurrect cleared limits.
  * - `excludeAllergens`: add-only monotonic union persisted on cart even if the dish is rejected.
  * - `maxTotal`: set/lower-only monotonic cap persisted on cart (UI button required to raise).
  * - `quantity: 0`: removes item; freeing `restaurantId` when empty while KEEPING limits.
@@ -248,24 +296,23 @@ export async function addToCart(
   clock: ClockOptions = {},
 ) {
   const input = addToCartSchema.parse(rawInput);
+  // Validate any user-supplied allergens upfront before touching the DB.
+  const inputExcludedAllergens = input.excludeAllergens?.length
+    ? normalizeAllergens(input.excludeAllergens)
+    : [];
   const db = getDb();
   const now = clock.now ?? new Date();
   const enforceOpenHours = clock.enforceOpenHours ?? isEnforceOpenHours();
   const { profile, address } = await getUserProfileAndAddress(userId);
   const cartRow = await getOrCreateCart(userId, now);
 
-  // 1. Lock the cart row and atomically persist monotonic limits FIRST so parallel
-  //    calls keep every allergen / lowest cap, and rejected dishes keep those limits active.
-  let lockedLimits: { excludedAllergens: string[]; maxTotal: number | null } = {
-    excludedAllergens: cartRow.excludedAllergens,
-    maxTotal: cartRow.maxTotal,
-  };
-
-  if (input.excludeAllergens?.length || input.maxTotal !== undefined) {
-    lockedLimits = await db.transaction(async (tx) => {
+  // 1. Removal path (`quantity === 0`): single row-locked transaction; frees restaurant when empty, KEEPS limits!
+  if (input.quantity === 0) {
+    await db.transaction(async (tx) => {
       const [locked] = await tx
         .select({
           id: carts.id,
+          restaurantId: carts.restaurantId,
           excludedAllergens: carts.excludedAllergens,
           maxTotal: carts.maxTotal,
         })
@@ -273,45 +320,15 @@ export async function addToCart(
         .where(eq(carts.id, cartRow.id))
         .for('update');
 
-      const nextExcludedAllergens = input.excludeAllergens?.length
-        ? normalizeAllergens([...locked.excludedAllergens, ...input.excludeAllergens])
+      const nextExcluded = inputExcludedAllergens.length
+        ? normalizeAllergens([...locked.excludedAllergens, ...inputExcludedAllergens])
         : locked.excludedAllergens;
-
       const nextMaxTotal =
         input.maxTotal !== undefined
           ? locked.maxTotal === null
             ? input.maxTotal
             : Math.min(locked.maxTotal, input.maxTotal)
           : locked.maxTotal;
-
-      const changed =
-        nextMaxTotal !== locked.maxTotal ||
-        JSON.stringify(nextExcludedAllergens) !== JSON.stringify(locked.excludedAllergens);
-
-      if (changed) {
-        await tx
-          .update(carts)
-          .set({
-            excludedAllergens: nextExcludedAllergens,
-            maxTotal: nextMaxTotal,
-            version: sql`${carts.version} + 1`,
-            updatedAt: now,
-          })
-          .where(eq(carts.id, locked.id));
-      }
-
-      return { excludedAllergens: nextExcludedAllergens, maxTotal: nextMaxTotal };
-    });
-  }
-
-  // 2. Removal path (`quantity === 0`): row-locks cart, frees restaurant when empty, KEEPS limits!
-  if (input.quantity === 0) {
-    await db.transaction(async (tx) => {
-      const [locked] = await tx
-        .select({ id: carts.id, restaurantId: carts.restaurantId })
-        .from(carts)
-        .where(eq(carts.id, cartRow.id))
-        .for('update');
 
       await tx
         .delete(cartItems)
@@ -327,6 +344,8 @@ export async function addToCart(
         .update(carts)
         .set({
           restaurantId: remaining.length === 0 ? null : locked.restaurantId,
+          excludedAllergens: nextExcluded,
+          maxTotal: nextMaxTotal,
           version: sql`${carts.version} + 1`,
           updatedAt: now,
         })
@@ -336,7 +355,7 @@ export async function addToCart(
     return viewCart(userId, clock);
   }
 
-  // 3. Load target dish + restaurant (explicit columns — NEVER select `description`).
+  // 2. Load target dish + restaurant (explicit columns — NEVER select `description`).
   const [dishRow] = await db
     .select({
       dishId: dishes.id,
@@ -357,39 +376,44 @@ export async function addToCart(
     .limit(1);
 
   if (!dishRow) {
+    await persistMonotonicLimits(cartRow.id, { excludeAllergens: inputExcludedAllergens, maxTotal: input.maxTotal }, now);
     throw notFound('DISH_NOT_FOUND', `Dish "${input.dishId}" not found.`);
   }
 
-  // 4. Hard guardrail: cross-city block
+  // 3. Hard guardrail: cross-city block
   if (dishRow.restaurantCity.toLowerCase() !== address.city.toLowerCase()) {
+    await persistMonotonicLimits(cartRow.id, { excludeAllergens: inputExcludedAllergens, maxTotal: input.maxTotal }, now);
     throw badRequest(
       'CROSS_CITY_ORDER',
       `Cannot add "${dishRow.dishName}" from ${dishRow.restaurantName} (${dishRow.restaurantCity}). Your delivery address is in ${address.city}.`,
     );
   }
 
-  // 5. Hard guardrail: closed restaurant / opening hours
+  // 4. Hard guardrail: closed restaurant / opening hours
   const availability = evaluateRestaurantAvailability(
     { isOpen: dishRow.isOpen, openHours: dishRow.openHours },
     { now, enforceOpenHours },
   );
   if (!availability.acceptable) {
+    await persistMonotonicLimits(cartRow.id, { excludeAllergens: inputExcludedAllergens, maxTotal: input.maxTotal }, now);
     throw conflict(
       'RESTAURANT_CLOSED',
       availability.reason ?? `${dishRow.restaurantName} is currently closed.`,
     );
   }
 
-  // 6. Hard guardrail: diet restriction
+  // 5. Hard guardrail: diet restriction
   if (!isDietAllowed(profile.diet, dishRow)) {
+    await persistMonotonicLimits(cartRow.id, { excludeAllergens: inputExcludedAllergens, maxTotal: input.maxTotal }, now);
     throw badRequest(
       'DIET_VIOLATION',
       `"${dishRow.dishName}" (${dishRow.vegType}${dishRow.jainFriendly ? ', jain' : ''}) is not allowed for your "${profile.diet}" diet.`,
     );
   }
 
-  // 7. Re-lock cart row inside transaction to validate latest allergens, restaurantId, and maxTotal.
-  await db.transaction(async (tx) => {
+  // 6. Single atomic row-locked transaction: compute limits strictly from locked DB row + current input,
+  //    persist monotonic limits even if item addition is rejected, and commit safely.
+  const txOutcome = await db.transaction(async (tx) => {
     const [locked] = await tx
       .select({
         id: carts.id,
@@ -401,17 +425,45 @@ export async function addToCart(
       .where(eq(carts.id, cartRow.id))
       .for('update');
 
-    const effectiveExcluded = normalizeAllergens([
-      ...locked.excludedAllergens,
-      ...lockedLimits.excludedAllergens,
-    ]);
+    const effectiveExcluded = inputExcludedAllergens.length
+      ? normalizeAllergens([...locked.excludedAllergens, ...inputExcludedAllergens])
+      : locked.excludedAllergens;
+
+    const effectiveMaxTotal =
+      input.maxTotal !== undefined
+        ? locked.maxTotal === null
+          ? input.maxTotal
+          : Math.min(locked.maxTotal, input.maxTotal)
+        : locked.maxTotal;
+
+    const limitsChanged =
+      effectiveMaxTotal !== locked.maxTotal ||
+      JSON.stringify(effectiveExcluded) !== JSON.stringify(locked.excludedAllergens);
+
+    const commitLimitsAndReject = async (err: Error) => {
+      if (limitsChanged) {
+        await tx
+          .update(carts)
+          .set({
+            excludedAllergens: effectiveExcluded,
+            maxTotal: effectiveMaxTotal,
+            version: sql`${carts.version} + 1`,
+            updatedAt: now,
+          })
+          .where(eq(carts.id, locked.id));
+      }
+      return { rejectedError: err };
+    };
+
     const effectiveAllergens = normalizeAllergens([...profile.allergens, ...effectiveExcluded]);
     const blockedAllergens = findBlockedAllergens(dishRow.allergens, effectiveAllergens);
     if (blockedAllergens.length > 0) {
-      throw badRequest(
-        'ALLERGEN_VIOLATION',
-        `"${dishRow.dishName}" contains blocked allergen(s): ${blockedAllergens.join(', ')}.`,
-        { blockedAllergens },
+      return commitLimitsAndReject(
+        badRequest(
+          'ALLERGEN_VIOLATION',
+          `"${dishRow.dishName}" contains blocked allergen(s): ${blockedAllergens.join(', ')}.`,
+          { blockedAllergens },
+        ),
       );
     }
 
@@ -424,19 +476,14 @@ export async function addToCart(
         .limit(1);
 
       const currentName = currentRest?.name ?? locked.restaurantId;
-      throw conflict(
-        'DIFFERENT_RESTAURANT',
-        `Your cart currently has items from "${currentName}". Clear or remove those items before adding from "${dishRow.restaurantName}".`,
-        { currentRestaurantId: locked.restaurantId, currentRestaurantName: currentName },
+      return commitLimitsAndReject(
+        conflict(
+          'DIFFERENT_RESTAURANT',
+          `Your cart currently has items from "${currentName}". Clear or remove those items before adding from "${dishRow.restaurantName}".`,
+          { currentRestaurantId: locked.restaurantId, currentRestaurantName: currentName },
+        ),
       );
     }
-
-    const effectiveMaxTotal =
-      locked.maxTotal === null
-        ? lockedLimits.maxTotal
-        : lockedLimits.maxTotal === null
-          ? locked.maxTotal
-          : Math.min(locked.maxTotal, lockedLimits.maxTotal);
 
     const existingItems = await tx
       .select({
@@ -454,9 +501,11 @@ export async function addToCart(
       input.mode === 'set' ? input.quantity : (existing?.quantity ?? 0) + input.quantity;
 
     if (nextQty > MAX_ITEM_QUANTITY) {
-      throw badRequest(
-        'QUANTITY_LIMIT',
-        `Maximum quantity per dish is ${MAX_ITEM_QUANTITY}.`,
+      return commitLimitsAndReject(
+        badRequest(
+          'QUANTITY_LIMIT',
+          `Maximum quantity per dish is ${MAX_ITEM_QUANTITY}.`,
+        ),
       );
     }
 
@@ -467,10 +516,12 @@ export async function addToCart(
 
     const projectedTotals = calculateCartTotals(projectedItems);
     if (effectiveMaxTotal !== null && projectedTotals.total > effectiveMaxTotal) {
-      throw badRequest(
-        'MAX_TOTAL_EXCEEDED',
-        `Adding "${dishRow.dishName}" brings the cart total to ₹${projectedTotals.total}, above your hard cap of ₹${effectiveMaxTotal}. Raise the cap in the cart panel or choose a lower-priced item.`,
-        { projectedTotal: projectedTotals.total, maxTotal: effectiveMaxTotal },
+      return commitLimitsAndReject(
+        badRequest(
+          'MAX_TOTAL_EXCEEDED',
+          `Adding "${dishRow.dishName}" brings the cart total to ₹${projectedTotals.total}, above your hard cap of ₹${effectiveMaxTotal}. Raise the cap in the cart panel or choose a lower-priced item.`,
+          { projectedTotal: projectedTotals.total, maxTotal: effectiveMaxTotal },
+        ),
       );
     }
 
@@ -498,7 +549,13 @@ export async function addToCart(
         updatedAt: now,
       })
       .where(eq(carts.id, locked.id));
+
+    return { rejectedError: null };
   });
+
+  if (txOutcome.rejectedError) {
+    throw txOutcome.rejectedError;
+  }
 
   return viewCart(userId, clock);
 }

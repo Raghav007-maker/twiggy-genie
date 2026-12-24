@@ -127,7 +127,12 @@ export const addresses = pgTable(
     isDefault: boolean('is_default').notNull().default(true),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index('addresses_user_id_idx').on(table.userId)],
+  (table) => [
+    index('addresses_user_id_idx').on(table.userId),
+    uniqueIndex('addresses_user_default_uidx')
+      .on(table.userId)
+      .where(sql`${table.isDefault} = true`),
+  ],
 );
 
 export const apiTokens = pgTable(

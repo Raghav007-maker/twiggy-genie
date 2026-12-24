@@ -290,8 +290,16 @@ export async function placeOrder(
   const address = await getUserAddressForOrder(userId, input.addressId);
 
   const createdOrder = await db.transaction(async (tx) => {
+    // Lock the user's cart row FIRST so parallel placeOrder calls serialize before reading confirmations.
+    const [cart] = await tx
+      .select()
+      .from(carts)
+      .where(eq(carts.userId, userId))
+      .for('update')
+      .limit(1);
+
     // Idempotent retry: if this user's confirmationId was already consumed, return the existing order
-    // before checking the cart (which was emptied when the order succeeded).
+    // (including when a racing parallel call just consumed it and reset the cart).
     const [consumedConfirm] = await tx
       .select({ id: confirmations.id, consumedAt: confirmations.consumedAt })
       .from(confirmations)
@@ -342,12 +350,6 @@ export async function placeOrder(
       }
     }
 
-    const [cart] = await tx
-      .select()
-      .from(carts)
-      .where(eq(carts.userId, userId))
-      .for('update')
-      .limit(1);
     if (!cart || !cart.restaurantId) {
       throw badRequest('EMPTY_CART', 'Your cart is empty.');
     }

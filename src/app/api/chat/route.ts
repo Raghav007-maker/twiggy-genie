@@ -16,9 +16,11 @@ import {
   checkRateLimit,
   deleteUserTokenById,
   extractBearerToken,
+  extractClientIp,
   getRequestUser,
   mintUserToken,
 } from '@/lib/core/auth';
+import { getChatRateLimits } from '@/lib/core/config';
 import { AppError, badRequest } from '@/lib/core/errors';
 import { errorJsonNoStore, parseJsonBody } from '@/lib/core/http';
 import { recordPendingHighValueStep1 } from '@/lib/core/orders';
@@ -38,10 +40,18 @@ export async function POST(request: Request) {
 
   try {
     const { userId, authType } = await getRequestUser(request);
+    const ip = extractClientIp(request);
+    const limits = getChatRateLimits();
 
-    const limit = await checkRateLimit('chat', userId, 30, 60_000);
-    if (!limit.allowed) {
-      throw new AppError(429, 'RATE_LIMITED', 'Too many chat requests. Please wait a minute.');
+    const [ipMin, ipDaily, userMin, userDaily] = await Promise.all([
+      checkRateLimit('chat_ip', ip, limits.ipPerMin, limits.minuteWindowMs),
+      checkRateLimit('chat_ip_daily', ip, limits.ipDaily, limits.dailyWindowMs),
+      checkRateLimit('chat', userId, limits.userPerMin, limits.minuteWindowMs),
+      checkRateLimit('chat_user_daily', userId, limits.userDaily, limits.dailyWindowMs),
+    ]);
+
+    if (!ipMin.allowed || !ipDaily.allowed || !userMin.allowed || !userDaily.allowed) {
+      throw new AppError(429, 'RATE_LIMITED', 'Chat rate limit reached. Please try again shortly.');
     }
 
     const body = await parseJsonBody(request);

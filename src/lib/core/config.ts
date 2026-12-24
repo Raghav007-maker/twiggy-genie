@@ -41,6 +41,23 @@ export const EVAL_TOKEN_RATE_LIMIT = {
   windowMs: 60_000,
 } as const;
 
+/** Generous rate limits on `/api/chat` protecting LLM quota without blocking single-IP eval runs. */
+export function getChatRateLimits() {
+  const parseEnvInt = (raw: string | undefined, fallback: number) => {
+    if (!raw) return fallback;
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? Math.trunc(n) : fallback;
+  };
+  return {
+    userPerMin: 30,
+    userDaily: parseEnvInt(process.env.CHAT_USER_DAILY_LIMIT, 300),
+    ipPerMin: parseEnvInt(process.env.CHAT_IP_PER_MIN_LIMIT, 120),
+    ipDaily: parseEnvInt(process.env.CHAT_IP_DAILY_LIMIT, 1000),
+    minuteWindowMs: 60_000,
+    dailyWindowMs: 24 * 60 * 60_000,
+  };
+}
+
 export function isEnforceOpenHours(): boolean {
   return process.env.ENFORCE_OPEN_HOURS === 'true';
 }
