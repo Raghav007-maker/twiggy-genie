@@ -207,7 +207,7 @@ export async function previewOrder(
 
     const requiresHighValueConfirm = totals.total > HIGH_VALUE_THRESHOLD;
     const overProfileBudget =
-      cart.maxTotal === null && profile.budget !== null && totals.total > profile.budget;
+      profile.budget !== null && totals.total > profile.budget;
 
     const warnings: string[] = [];
     if (overProfileBudget) {
@@ -289,6 +289,58 @@ export async function placeOrder(
   const address = await getUserAddressForOrder(userId, input.addressId);
 
   const createdOrder = await db.transaction(async (tx) => {
+    // Idempotent retry: if this user's confirmationId was already consumed, return the existing order
+    // before checking the cart (which was emptied when the order succeeded).
+    const [consumedConfirm] = await tx
+      .select({ id: confirmations.id, consumedAt: confirmations.consumedAt })
+      .from(confirmations)
+      .where(
+        and(
+          eq(confirmations.id, input.confirmationId),
+          eq(confirmations.userId, userId),
+        ),
+      )
+      .limit(1);
+
+    if (consumedConfirm?.consumedAt !== null && consumedConfirm?.consumedAt !== undefined) {
+      const [existingOrder] = await tx
+        .select()
+        .from(orders)
+        .where(and(eq(orders.confirmationId, consumedConfirm.id), eq(orders.userId, userId)))
+        .limit(1);
+
+      if (existingOrder) {
+        const existingItems = await tx
+          .select({
+            dishId: orderItems.dishId,
+            dishName: orderItems.dishName,
+            unitPrice: orderItems.unitPrice,
+            quantity: orderItems.quantity,
+            lineTotal: orderItems.lineTotal,
+          })
+          .from(orderItems)
+          .where(eq(orderItems.orderId, existingOrder.id));
+
+        const status = getOrderStatus(existingOrder, now);
+        return {
+          id: existingOrder.id,
+          status,
+          canCancel: canCancelOrder(status),
+          restaurantId: existingOrder.restaurantId,
+          restaurantName: existingOrder.restaurantName,
+          deliveryAddress: existingOrder.deliveryAddress,
+          subtotal: existingOrder.subtotal,
+          deliveryFee: 0,
+          tax: 0,
+          total: existingOrder.total,
+          etaMinutes: existingOrder.etaMinutes,
+          placedAt: existingOrder.placedAt.toISOString(),
+          cancelledAt: existingOrder.cancelledAt?.toISOString() ?? null,
+          items: existingItems,
+        };
+      }
+    }
+
     const [cart] = await tx
       .select()
       .from(carts)
@@ -348,7 +400,7 @@ export async function placeOrder(
     }
 
     const overProfileBudget =
-      cart.maxTotal === null && profile.budget !== null && totals.total > profile.budget;
+      profile.budget !== null && totals.total > profile.budget;
     if (overProfileBudget && input.budgetConfirmed !== true) {
       throw badRequest(
         'BUDGET_CONFIRMATION_REQUIRED',

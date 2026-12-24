@@ -32,8 +32,8 @@ export const searchRestaurantsSchema = z.object({
   category: z.enum(DISH_CATEGORIES).optional(),
   excludeAllergens: z.array(z.string().min(1).max(60)).max(30).optional(),
   includeClosed: z.boolean().optional(),
-  limit: z.number().int().min(1).max(40).default(15),
-  dishesPerRestaurant: z.number().int().min(1).max(25).default(8),
+  limit: z.number().int().min(1).max(40).default(5),
+  dishesPerRestaurant: z.number().int().min(1).max(25).default(4),
 });
 
 export type SearchRestaurantsInput = z.infer<typeof searchRestaurantsSchema>;
@@ -107,7 +107,7 @@ async function getEffectiveAllergens(userId: string, extraAllergens?: readonly s
  */
 export async function searchRestaurants(
   userId: string,
-  rawInput: SearchRestaurantsInput = { limit: 15, dishesPerRestaurant: 8 },
+  rawInput: SearchRestaurantsInput = { limit: 5, dishesPerRestaurant: 4 },
   clock: ClockOptions = {},
 ) {
   const params = searchRestaurantsSchema.parse(rawInput);

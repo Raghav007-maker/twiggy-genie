@@ -34,7 +34,17 @@ describe('Phase 2 core rules', () => {
       'peanut',
       'tree_nut',
     ]);
+    expect(normalizeAllergens(['nuts'])).toEqual(['peanut', 'tree_nut']);
+    expect(findBlockedAllergens(['peanut', 'dairy'], ['nuts'])).toEqual(['peanut']);
+    expect(findBlockedAllergens(['tree_nut'], ['nuts'])).toEqual(['tree_nut']);
     expect(findBlockedAllergens(['peanut', 'dairy'], ['PEANUTS'])).toEqual(['peanut']);
+  });
+
+  it('maps cashew/almond/walnut/pistachio to tree_nut, cheese/paneer to dairy, and rejects unknown allergens', () => {
+    expect(normalizeAllergens(['cashew', 'almond', 'walnut', 'pistachio'])).toEqual(['tree_nut']);
+    expect(normalizeAllergens(['cheese', 'paneer'])).toEqual(['dairy']);
+    expect(normalizeAllergens(['nuts'])).toEqual(['peanut', 'tree_nut']);
+    expect(() => normalizeAllergens(['unicorn'])).toThrow(/dairy.*egg.*gluten.*peanut.*shellfish.*soy.*tree_nut/i);
   });
 
   it('enforces all four diet rules', () => {

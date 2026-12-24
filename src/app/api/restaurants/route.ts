@@ -38,8 +38,8 @@ export async function GET(request: Request) {
       category: sp.get('category') ?? undefined,
       excludeAllergens,
       includeClosed: sp.get('includeClosed') === 'true' ? true : undefined,
-      limit: parseOptionalInt(sp.get('limit')) ?? 15,
-      dishesPerRestaurant: parseOptionalInt(sp.get('dishesPerRestaurant')) ?? 8,
+      limit: parseOptionalInt(sp.get('limit')) ?? 5,
+      dishesPerRestaurant: parseOptionalInt(sp.get('dishesPerRestaurant')) ?? 4,
     });
 
     if (!parsed.success) {

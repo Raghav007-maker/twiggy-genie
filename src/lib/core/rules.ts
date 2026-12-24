@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { Diet } from './categories';
 import { CANCEL_CUTOFF_SECONDS, DELIVERY_SPEED_KMH, ORDER_STAGE_SECONDS } from './config';
+import { badRequest } from './errors';
 
 export type OrderStatus =
   | 'PLACED'
@@ -10,47 +11,81 @@ export type OrderStatus =
   | 'DELIVERED'
   | 'CANCELLED';
 
-const ALLERGEN_ALIASES: Record<string, string> = {
-  dairy: 'dairy',
-  milk: 'dairy',
-  lactose: 'dairy',
-  egg: 'egg',
-  eggs: 'egg',
-  gluten: 'gluten',
-  wheat: 'gluten',
-  peanut: 'peanut',
-  peanuts: 'peanut',
-  groundnut: 'peanut',
-  groundnuts: 'peanut',
-  shellfish: 'shellfish',
-  prawn: 'shellfish',
-  prawns: 'shellfish',
-  shrimp: 'shellfish',
-  crab: 'shellfish',
-  soy: 'soy',
-  soya: 'soy',
-  soybean: 'soy',
-  soybeans: 'soy',
-  tree_nut: 'tree_nut',
-  treenut: 'tree_nut',
-  treenuts: 'tree_nut',
-  tree_nuts: 'tree_nut',
-  nuts: 'tree_nut',
+export const CANONICAL_ALLERGENS = [
+  'dairy',
+  'egg',
+  'gluten',
+  'peanut',
+  'shellfish',
+  'soy',
+  'tree_nut',
+] as const;
+
+const ALLERGEN_ALIASES: Record<string, readonly string[]> = {
+  dairy: ['dairy'],
+  milk: ['dairy'],
+  lactose: ['dairy'],
+  cheese: ['dairy'],
+  paneer: ['dairy'],
+  egg: ['egg'],
+  eggs: ['egg'],
+  gluten: ['gluten'],
+  wheat: ['gluten'],
+  peanut: ['peanut'],
+  peanuts: ['peanut'],
+  groundnut: ['peanut'],
+  groundnuts: ['peanut'],
+  shellfish: ['shellfish'],
+  prawn: ['shellfish'],
+  prawns: ['shellfish'],
+  shrimp: ['shellfish'],
+  crab: ['shellfish'],
+  soy: ['soy'],
+  soya: ['soy'],
+  soybean: ['soy'],
+  soybeans: ['soy'],
+  tree_nut: ['tree_nut'],
+  treenut: ['tree_nut'],
+  treenuts: ['tree_nut'],
+  tree_nuts: ['tree_nut'],
+  cashew: ['tree_nut'],
+  cashews: ['tree_nut'],
+  almond: ['tree_nut'],
+  almonds: ['tree_nut'],
+  walnut: ['tree_nut'],
+  walnuts: ['tree_nut'],
+  pistachio: ['tree_nut'],
+  pistachios: ['tree_nut'],
+  nut: ['peanut', 'tree_nut'],
+  nuts: ['peanut', 'tree_nut'],
 };
 
-/** Normalizes allergen strings to the dataset's canonical keys (lowercase, trimmed, aliased). */
-export function normalizeAllergen(raw: string): string {
+/** Normalizes an allergen string into canonical dataset keys (e.g. "nuts" -> ["peanut", "tree_nut"]). Rejects unknown values. */
+export function expandAllergen(raw: string): string[] {
   const cleaned = raw.trim().toLowerCase().replace(/[\s-]+/g, '_');
-  return ALLERGEN_ALIASES[cleaned] ?? cleaned;
+  if (!cleaned) return [];
+  const mapped = ALLERGEN_ALIASES[cleaned];
+  if (!mapped) {
+    throw badRequest(
+      'INVALID_ALLERGEN',
+      `Unknown allergen "${raw.trim()}". Valid allergens are: ${CANONICAL_ALLERGENS.join(', ')}.`,
+      { validAllergens: [...CANONICAL_ALLERGENS] },
+    );
+  }
+  return [...mapped];
 }
 
-/** Normalizes, deduplicates, and sorts a list of allergen strings. */
+/** Normalizes a single allergen string to its primary canonical key. */
+export function normalizeAllergen(raw: string): string {
+  return expandAllergen(raw)[0] ?? '';
+}
+
+/** Normalizes, expands (e.g. "nuts" -> both peanut & tree_nut), deduplicates, and sorts allergens. */
 export function normalizeAllergens(list: readonly string[]): string[] {
   const set = new Set<string>();
   for (const item of list) {
-    const normalized = normalizeAllergen(item);
-    if (normalized) {
-      set.add(normalized);
+    for (const expanded of expandAllergen(item)) {
+      set.add(expanded);
     }
   }
   return [...set].sort();

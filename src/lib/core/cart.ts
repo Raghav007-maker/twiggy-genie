@@ -162,7 +162,7 @@ export async function viewCart(
   const warnings: string[] = [];
   const effectiveMaxExceeded = cart.maxTotal !== null && totals.total > cart.maxTotal;
   const profileBudgetExceeded =
-    cart.maxTotal === null && profile.budget !== null && totals.total > profile.budget;
+    profile.budget !== null && totals.total > profile.budget;
   const requiresHighValueConfirm = totals.total > HIGH_VALUE_THRESHOLD;
 
   if (effectiveMaxExceeded) {

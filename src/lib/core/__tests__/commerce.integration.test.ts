@@ -12,15 +12,21 @@ import {
 import { addToCart, clearCart, viewCart } from '../cart';
 import { getMenu, searchRestaurants } from '../catalogue';
 import { cancelOrder, placeOrder, previewOrder, trackOrder } from '../orders';
+import { updateUserProfile } from '../profile';
 
-function loadDatabaseUrlFromEnvLocal() {
-  if (process.env.DATABASE_URL) return;
+function loadTestDatabaseUrl() {
+  if (process.env.TEST_DATABASE_URL) {
+    process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
+    return;
+  }
   const envPath = path.resolve(process.cwd(), '.env.local');
   if (!fs.existsSync(envPath)) return;
   const content = fs.readFileSync(envPath, 'utf8');
-  const match = content.match(/^DATABASE_URL=(.+)$/m);
+  const match = content.match(/^TEST_DATABASE_URL=(.+)$/m);
   if (match) {
-    process.env.DATABASE_URL = match[1].trim().replace(/^["']|["']$/g, '');
+    const testUrl = match[1].trim().replace(/^["']|["']$/g, '');
+    process.env.TEST_DATABASE_URL = testUrl;
+    process.env.DATABASE_URL = testUrl;
   }
 }
 
@@ -28,10 +34,10 @@ function istDate(year: number, month: number, day: number, hour: number, minute 
   return new Date(Date.UTC(year, month - 1, day, hour, minute) - 5.5 * 60 * 60 * 1000);
 }
 
-loadDatabaseUrlFromEnvLocal();
-const hasDb = Boolean(process.env.DATABASE_URL);
+loadTestDatabaseUrl();
+const hasTestDb = Boolean(process.env.TEST_DATABASE_URL);
 
-describe.skipIf(!hasDb)('Phase 2 commerce integration (Neon Postgres)', () => {
+describe.skipIf(!hasTestDb)('Phase 2 commerce integration (Neon test branch)', () => {
   const createdUserIds: string[] = [];
 
   async function makeEvalUser(profile: {
@@ -283,15 +289,28 @@ describe.skipIf(!hasDb)('Phase 2 commerce integration (Neon Postgres)', () => {
     expect(afterOrderCart.maxTotal).toBeNull();
     expect(afterOrderCart.excludedAllergens).toEqual([]);
 
-    // Reusing the consumed confirmation_id even with items in cart must fail as ALREADY_USED
+    // Retrying the consumed confirmation_id returns the existing order (idempotent retry)
+    const retriedEmpty = await placeOrder(
+      u.userId,
+      { confirmationId: preview3.confirmationId },
+      { now, enforceOpenHours: true },
+    );
+    expect(retriedEmpty.id).toBe(order.id);
+    expect(retriedEmpty.total).toBe(order.total);
+    expect(retriedEmpty.items).toEqual(order.items);
+
+    // Even with items in cart, reusing the consumed confirmation_id still returns the existing order
     await addToCart(
       u.userId,
       { dishId: 'D0001', quantity: 2, mode: 'set' },
       { now, enforceOpenHours: true },
     );
-    await expect(
-      placeOrder(u.userId, { confirmationId: preview3.confirmationId }, { now, enforceOpenHours: true }),
-    ).rejects.toMatchObject({ status: 409, code: 'CONFIRMATION_ALREADY_USED' });
+    const retriedWithCart = await placeOrder(
+      u.userId,
+      { confirmationId: preview3.confirmationId },
+      { now, enforceOpenHours: true },
+    );
+    expect(retriedWithCart.id).toBe(order.id);
 
     // clearCart also resets limits explicitly
     await addToCart(
@@ -303,7 +322,7 @@ describe.skipIf(!hasDb)('Phase 2 commerce integration (Neon Postgres)', () => {
     expect(cleared.items).toHaveLength(0);
     expect(cleared.maxTotal).toBeNull();
     expect(cleared.excludedAllergens).toEqual([]);
-  }, 30_000);
+  }, 60_000);
 
   it('enforces high-value > 2000 confirmation, cancel stage limits, and strict user isolation', async () => {
     const userA = await makeEvalUser({ diet: 'veg', allergens: [], city: 'Bengaluru' });
@@ -429,5 +448,60 @@ describe.skipIf(!hasDb)('Phase 2 commerce integration (Neon Postgres)', () => {
       { now, enforceOpenHours: true },
     );
     expect(order.status).toBe('PLACED');
+  }, 30_000);
+
+  it('enforces profile budget even when cart maxTotal is set higher', async () => {
+    const u = await makeEvalUser({
+      diet: 'veg',
+      allergens: [],
+      city: 'Bengaluru',
+      budget: 200,
+    });
+    const now = istDate(2026, 12, 22, 13, 0);
+
+    // D0001 is ₹343 (> profile budget ₹200), but cart.maxTotal is set to 100000
+    const cart = await addToCart(
+      u.userId,
+      { dishId: 'D0001', quantity: 1, mode: 'set', maxTotal: 100_000 },
+      { now, enforceOpenHours: true },
+    );
+    expect(cart.maxTotal).toBe(100_000);
+    expect(cart.overProfileBudget).toBe(true);
+
+    const preview = await previewOrder(u.userId, {}, { now, enforceOpenHours: true });
+    expect(preview.overProfileBudget).toBe(true);
+
+    await expect(
+      placeOrder(u.userId, { confirmationId: preview.confirmationId }, { now, enforceOpenHours: true }),
+    ).rejects.toMatchObject({ status: 400, code: 'BUDGET_CONFIRMATION_REQUIRED' });
+  }, 30_000);
+
+  it('rejects unknown allergens in token creation, profile, search, and addToCart', async () => {
+    await expect(
+      makeEvalUser({ diet: 'veg', allergens: ['unicorn'], city: 'Bengaluru' }),
+    ).rejects.toMatchObject({ status: 400, code: 'INVALID_ALLERGEN' });
+
+    const u = await makeEvalUser({ diet: 'veg', allergens: [], city: 'Bengaluru' });
+    await expect(
+      updateUserProfile(u.userId, { allergens: ['unicorn'] }),
+    ).rejects.toMatchObject({ status: 400, code: 'INVALID_ALLERGEN' });
+
+    await expect(
+      searchRestaurants(u.userId, { excludeAllergens: ['unicorn'], limit: 5, dishesPerRestaurant: 4 }),
+    ).rejects.toMatchObject({ status: 400, code: 'INVALID_ALLERGEN' });
+
+    await expect(
+      addToCart(u.userId, { dishId: 'D0001', quantity: 1, mode: 'add', excludeAllergens: ['unicorn'] }),
+    ).rejects.toMatchObject({ status: 400, code: 'INVALID_ALLERGEN' });
+  }, 30_000);
+
+  it('defaults searchRestaurants to limit 5 and dishesPerRestaurant 4', async () => {
+    const u = await makeEvalUser({ diet: 'nonveg', allergens: [], city: 'Bengaluru' });
+    const res = await searchRestaurants(u.userId);
+    expect(res.restaurants.length).toBeLessThanOrEqual(5);
+    expect(res.restaurants.length).toBeGreaterThan(0);
+    for (const r of res.restaurants) {
+      expect(r.matchingDishes.length).toBeLessThanOrEqual(4);
+    }
   }, 30_000);
 });
