@@ -6,33 +6,94 @@ import {
   streamText,
   type UIMessage,
 } from 'ai';
-import { buildGenieSystemPrompt, createGenieTools } from '@/lib/ai/genie';
-import { checkRateLimit, getRequestUser } from '@/lib/core/auth';
+import {
+  chatMessagesRequestSchema,
+  extractLatestUserText,
+  hasExplicitUserConfirmation,
+} from '@/lib/ai/confirmation-guard';
+import { buildGenieSystemPrompt, createGenieMcpSession } from '@/lib/ai/genie';
+import {
+  checkRateLimit,
+  deleteUserTokenById,
+  extractBearerToken,
+  getRequestUser,
+  mintUserToken,
+} from '@/lib/core/auth';
 import { AppError, badRequest } from '@/lib/core/errors';
 import { errorJsonNoStore, parseJsonBody } from '@/lib/core/http';
+import { recordPendingHighValueStep1 } from '@/lib/core/orders';
 import { getUserProfileAndAddress } from '@/lib/core/profile';
 
 export async function POST(request: Request) {
+  let sessionCleanup: (() => Promise<void>) | null = null;
+  let cleanedUp = false;
+
+  const runCleanup = async () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    if (sessionCleanup) {
+      await sessionCleanup().catch(() => undefined);
+    }
+  };
+
   try {
-    const { userId } = await getRequestUser(request);
+    const { userId, authType } = await getRequestUser(request);
 
     const limit = await checkRateLimit('chat', userId, 30, 60_000);
     if (!limit.allowed) {
       throw new AppError(429, 'RATE_LIMITED', 'Too many chat requests. Please wait a minute.');
     }
 
-    const body = (await parseJsonBody(request)) as { messages?: UIMessage[] } | null;
-
-    if (!body || !Array.isArray(body.messages) || body.messages.length === 0) {
-      throw badRequest('INVALID_INPUT', 'messages array is required.');
+    const body = await parseJsonBody(request);
+    const parsed = chatMessagesRequestSchema.safeParse(body);
+    if (!parsed.success) {
+      throw badRequest('INVALID_INPUT', 'Invalid chat messages payload.', {
+        issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+      });
     }
-    if (body.messages.length > 40) {
-      throw badRequest('INVALID_INPUT', 'Conversation too long (max 40 messages). Start a new chat.');
+
+    const messages = parsed.data.messages as UIMessage[];
+    const requestStartedAt = new Date();
+    const latestUserText = extractLatestUserText(messages);
+
+    if (hasExplicitUserConfirmation(latestUserText)) {
+      await recordPendingHighValueStep1(userId, requestStartedAt);
     }
 
     const { profile, address } = await getUserProfileAndAddress(userId);
+
+    // Resolve a per-user Bearer token so Genie always calls `/mcp` over HTTP.
+    let mcpBearerToken: string;
+    let ephemeralTokenId: string | null = null;
+    if (authType === 'bearer') {
+      const incoming = extractBearerToken(request.headers.get('authorization'));
+      if (!incoming) {
+        throw new AppError(401, 'UNAUTHORIZED', 'Missing Bearer token.');
+      }
+      mcpBearerToken = incoming;
+    } else {
+      const minted = await mintUserToken(userId, 'genie-ephemeral');
+      mcpBearerToken = minted.token;
+      ephemeralTokenId = minted.id;
+    }
+
+    const mcpOrigin = process.env.MCP_INTERNAL_URL || new URL(request.url).origin;
+    const mcpSession = await createGenieMcpSession({
+      userId,
+      bearerToken: mcpBearerToken,
+      mcpUrl: `${mcpOrigin}/mcp`,
+      latestUserText,
+      requestStartedAt,
+    });
+
+    sessionCleanup = async () => {
+      await mcpSession.close();
+      if (ephemeralTokenId) {
+        await deleteUserTokenById(userId, ephemeralTokenId);
+      }
+    };
+
     const modelId = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-    const tools = createGenieTools(userId, body.messages);
 
     const result = streamText({
       model: google(modelId),
@@ -43,9 +104,18 @@ export async function POST(request: Request) {
         budget: profile.budget,
         addressLine1: address.line1,
       }),
-      messages: await convertToModelMessages(body.messages),
-      tools,
+      messages: await convertToModelMessages(messages),
+      tools: mcpSession.tools,
       stopWhen: isStepCount(8),
+      onFinish: () => {
+        void runCleanup();
+      },
+      onError: () => {
+        void runCleanup();
+      },
+      onAbort: () => {
+        void runCleanup();
+      },
     });
 
     return createUIMessageStreamResponse({
@@ -55,6 +125,7 @@ export async function POST(request: Request) {
       },
     });
   } catch (error) {
+    await runCleanup();
     return errorJsonNoStore(error);
   }
 }

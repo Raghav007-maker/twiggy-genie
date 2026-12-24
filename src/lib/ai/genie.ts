@@ -1,18 +1,10 @@
-import { tool, type UIMessage } from 'ai';
-import { and, eq } from 'drizzle-orm';
-import { z } from 'zod';
-import { addToCart, viewCart } from '@/lib/core/cart';
-import { DISH_CATEGORIES } from '@/lib/core/categories';
-import { getMenu, searchRestaurants } from '@/lib/core/catalogue';
-import { toSafeErrorPayload } from '@/lib/core/errors';
-import { cancelOrder, placeOrder, previewOrder, trackOrder } from '@/lib/core/orders';
-import { getDb } from '@/lib/db';
-import { confirmations } from '@/lib/db/schema';
-import { evaluatePlaceOrderGate } from './confirmation-guard';
+import { createMCPClient, type CallToolResult } from '@ai-sdk/mcp';
+import { dynamicTool, type ToolSet } from 'ai';
+import { verifyGenieConfirmationGate } from '@/lib/core/orders';
+import { hasExplicitUserConfirmation } from './confirmation-guard';
 
-function wrapToolError(error: unknown) {
-  const { status, body } = toSafeErrorPayload(error);
-  return { status, ...body };
+function sanitizePromptLine(value: string): string {
+  return value.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 200);
 }
 
 export function buildGenieSystemPrompt(context: {
@@ -26,10 +18,10 @@ export function buildGenieSystemPrompt(context: {
     'You are Twiggy Genie, a concise, helpful food-ordering assistant.',
     '',
     'USER PROFILE (enforced server-side by tools):',
-    `- City: ${context.city}`,
-    `- Delivery address: ${context.addressLine1}`,
-    `- Diet: ${context.diet}`,
-    `- Profile allergens: ${context.allergens.length ? context.allergens.join(', ') : 'none'}`,
+    `- City: ${sanitizePromptLine(context.city)}`,
+    `- Delivery address: ${sanitizePromptLine(context.addressLine1)}`,
+    `- Diet: ${sanitizePromptLine(context.diet)}`,
+    `- Profile allergens: ${context.allergens.length ? context.allergens.map(sanitizePromptLine).join(', ') : 'none'}`,
     `- Profile budget: ${context.budget !== null ? `₹${context.budget}` : 'none'}`,
     '',
     'RULES:',
@@ -44,230 +36,163 @@ export function buildGenieSystemPrompt(context: {
   ].join('\n');
 }
 
-export function createGenieTools(userId: string, messages: readonly UIMessage[]) {
-  let previewCalledInCurrentRequest = false;
-  const mintedInCurrentRequest = new Set<string>();
+function extractToolPayload(result: CallToolResult): Record<string, unknown> {
+  if (
+    !result.isError &&
+    result.structuredContent &&
+    typeof result.structuredContent === 'object' &&
+    !Array.isArray(result.structuredContent)
+  ) {
+    return result.structuredContent as Record<string, unknown>;
+  }
 
-  return {
-    search_restaurants: tool({
-      description:
-        'Search safe restaurants and matching dishes in the user city. Results are already filtered by user diet, profile allergens, and cart excluded_allergens.',
-      inputSchema: z.object({
-        query: z.string().max(100).optional(),
-        cuisine: z.string().max(60).optional(),
-        city: z.string().max(60).optional(),
-        max_price: z.number().int().positive().max(100_000).optional(),
-        min_rating: z.number().min(0).max(5).optional(),
-        max_eta_minutes: z.number().int().positive().max(240).optional(),
-        spice_min: z.number().int().min(0).max(5).optional(),
-        spice_max: z.number().int().min(0).max(5).optional(),
-        category: z.enum(DISH_CATEGORIES).optional(),
-        exclude_allergens: z.array(z.string().min(1).max(60)).max(30).optional(),
-        include_closed: z.boolean().optional(),
-        limit: z.number().int().min(1).max(40).default(5),
-        dishes_per_restaurant: z.number().int().min(1).max(25).default(4),
-      }),
-      execute: async (args) => {
-        try {
-          return await searchRestaurants(userId, {
-            query: args.query,
-            cuisine: args.cuisine,
-            city: args.city,
-            maxPrice: args.max_price,
-            minRating: args.min_rating,
-            maxEtaMinutes: args.max_eta_minutes,
-            spiceMin: args.spice_min,
-            spiceMax: args.spice_max,
-            category: args.category,
-            excludeAllergens: args.exclude_allergens,
-            includeClosed: args.include_closed,
-            limit: args.limit,
-            dishesPerRestaurant: args.dishes_per_restaurant,
-          });
-        } catch (error) {
-          return wrapToolError(error);
-        }
+  const contentList = Array.isArray(result.content)
+    ? (result.content as Array<{ type?: string; text?: string }>)
+    : [];
+  const textPart = contentList.find(
+    (part): part is { type: 'text'; text: string } =>
+      part.type === 'text' && typeof part.text === 'string',
+  );
+  if (textPart) {
+    try {
+      const parsed = JSON.parse(textPart.text) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      return result.isError
+        ? { error: { code: 'MCP_TOOL_ERROR', message: textPart.text } }
+        : { text: textPart.text };
+    }
+  }
+
+  return result.isError
+    ? { error: { code: 'MCP_TOOL_ERROR', message: 'Tool call failed.' } }
+    : {};
+}
+
+function logToolCall(toolName: string, durationMs: number, errorCode?: string) {
+  if (errorCode) {
+    console.info(`[genie-mcp] tool=${toolName} durationMs=${durationMs} errorCode=${errorCode}`);
+  } else {
+    console.info(`[genie-mcp] tool=${toolName} durationMs=${durationMs} status=ok`);
+  }
+}
+
+export interface GenieMcpSessionOptions {
+  userId: string;
+  bearerToken: string;
+  mcpUrl: string;
+  latestUserText: string;
+  requestStartedAt: Date;
+  fetchImpl?: typeof fetch;
+}
+
+export async function createGenieMcpSession(opts: GenieMcpSessionOptions): Promise<{
+  tools: ToolSet;
+  close: () => Promise<void>;
+}> {
+  const client = await createMCPClient({
+    protocolVersionDiscovery: false,
+    transport: {
+      type: 'http',
+      url: opts.mcpUrl,
+      headers: {
+        authorization: `Bearer ${opts.bearerToken}`,
       },
-    }),
+      ...(opts.fetchImpl ? { fetch: opts.fetchImpl } : {}),
+    },
+  });
 
-    get_menu: tool({
-      description:
-        'Fetch menu dishes for one restaurant_id. Safe dishes are returned by default; set include_blocked: true only to explain why a requested dish is blocked.',
-      inputSchema: z.object({
-        restaurant_id: z.string().min(1).max(40),
-        query: z.string().max(100).optional(),
-        max_price: z.number().int().positive().max(100_000).optional(),
-        spice_min: z.number().int().min(0).max(5).optional(),
-        spice_max: z.number().int().min(0).max(5).optional(),
-        category: z.enum(DISH_CATEGORIES).optional(),
-        exclude_allergens: z.array(z.string().min(1).max(60)).max(30).optional(),
-        include_blocked: z.boolean().default(false),
-      }),
-      execute: async (args) => {
-        try {
-          return await getMenu(userId, args.restaurant_id, {
-            query: args.query,
-            maxPrice: args.max_price,
-            spiceMin: args.spice_min,
-            spiceMax: args.spice_max,
-            category: args.category,
-            excludeAllergens: args.exclude_allergens,
-            includeBlocked: args.include_blocked,
-          });
-        } catch (error) {
-          return wrapToolError(error);
-        }
-      },
-    }),
+  try {
+    const mcpTools = await client.tools();
+    let previewCalledInCurrentRequest = false;
+    const mintedInCurrentRequest = new Set<string>();
+    const hasExplicitConfirmation = hasExplicitUserConfirmation(opts.latestUserText);
 
-    add_to_cart: tool({
-      description:
-        'Add, set, or remove (quantity: 0) a dish in the cart. Enforces diet, allergens, city, open status, single restaurant, and max_total cap.',
-      inputSchema: z.object({
-        dish_id: z.string().min(1).max(40),
-        quantity: z.number().int().min(0).max(99),
-        mode: z.enum(['add', 'set']).default('add'),
-        exclude_allergens: z.array(z.string().min(1).max(60)).max(30).optional(),
-        max_total: z.number().int().positive().max(1_000_000).optional(),
-      }),
-      execute: async (args) => {
-        try {
-          return await addToCart(userId, {
-            dishId: args.dish_id,
-            quantity: args.quantity,
-            mode: args.mode,
-            excludeAllergens: args.exclude_allergens,
-            maxTotal: args.max_total,
-          });
-        } catch (error) {
-          return wrapToolError(error);
-        }
-      },
-    }),
+    const wrappedTools: ToolSet = {};
 
-    view_cart: tool({
-      description: 'Inspect current cart items, server-calculated total, ETA, active excludedAllergens, and maxTotal.',
-      inputSchema: z.object({
-        address_id: z.string().min(1).max(80).optional(),
-      }),
-      execute: async (args) => {
-        try {
-          return await viewCart(userId, { addressId: args.address_id });
-        } catch (error) {
-          return wrapToolError(error);
-        }
-      },
-    }),
+    for (const [toolName, mcpTool] of Object.entries(mcpTools)) {
+      wrappedTools[toolName] = dynamicTool({
+        description: mcpTool.description,
+        inputSchema: mcpTool.inputSchema,
+        execute: async (args) => {
+          const started = Date.now();
 
-    preview_order: tool({
-      description:
-        'Re-validate cart and generate a single-use confirmationId. Always show the summary to the user and wait for explicit "yes" before calling place_order.',
-      inputSchema: z.object({
-        address_id: z.string().min(1).max(80).optional(),
-      }),
-      execute: async (args) => {
-        try {
-          const preview = await previewOrder(userId, { addressId: args.address_id });
-          previewCalledInCurrentRequest = true;
-          mintedInCurrentRequest.add(preview.confirmationId);
-          return preview;
-        } catch (error) {
-          return wrapToolError(error);
-        }
-      },
-    }),
+          if (toolName === 'place_order') {
+            const input = (args ?? {}) as {
+              confirmation_id?: string;
+              address_id?: string;
+            };
+            const confirmationId =
+              typeof input.confirmation_id === 'string' ? input.confirmation_id : '';
+            const addressId =
+              typeof input.address_id === 'string' ? input.address_id : undefined;
 
-    place_order: tool({
-      description:
-        'Place the order using confirmation_id from preview_order. Requires a prior preview_order turn and an explicit user "yes".',
-      inputSchema: z.object({
-        confirmation_id: z.string().min(1).max(120),
-        address_id: z.string().min(1).max(80).optional(),
-        budget_confirmed: z.boolean().optional(),
-        high_value_confirmed: z.boolean().optional(),
-      }),
-      execute: async (args) => {
-        if (mintedInCurrentRequest.has(args.confirmation_id)) {
-          return {
-            status: 400,
-            error: {
-              code: 'USER_CONFIRMATION_REQUIRED',
-              message:
-                'You just generated this confirmationId in the current turn. Present the summary and wait for the user to reply "yes" before calling place_order.',
-            },
-          };
-        }
+            const gate = await verifyGenieConfirmationGate({
+              userId: opts.userId,
+              confirmationId,
+              addressId,
+              hasExplicitConfirmation,
+              requestStartedAt: opts.requestStartedAt,
+              mintedInCurrentRequest,
+              previewCalledInCurrentRequest,
+            });
 
-        const gate = evaluatePlaceOrderGate({
-          messages,
-          previewCalledInCurrentRequest,
-        });
-        if (!gate.allowed) {
-          return {
-            status: 400,
-            error: {
-              code: gate.code,
-              message: gate.message,
-            },
-          };
-        }
+            if (!gate.allowed) {
+              logToolCall(toolName, Date.now() - started, gate.code);
+              return {
+                status: 400,
+                error: {
+                  code: gate.code,
+                  message: gate.message,
+                },
+              };
+            }
+          }
 
-        // Verify confirmationId actually exists in DB for this user (prevents client-spoofed message history)
-        const db = getDb();
-        const [dbConfirm] = await db
-          .select({ id: confirmations.id })
-          .from(confirmations)
-          .where(and(eq(confirmations.id, args.confirmation_id), eq(confirmations.userId, userId)))
-          .limit(1);
-        if (!dbConfirm) {
-          return {
-            status: 400,
-            error: {
-              code: 'CONFIRMATION_INVALID',
-              message: 'Invalid confirmation_id. Call preview_order first to get a valid confirmation_id.',
-            },
-          };
-        }
+          try {
+            const rawResult = await client.callTool({
+              name: toolName,
+              arguments: (args ?? {}) as Record<string, unknown>,
+            });
+            const payload = extractToolPayload(rawResult);
+            const errObj = payload.error as { code?: unknown } | undefined;
+            const errorCode =
+              errObj && typeof errObj.code === 'string' ? errObj.code : undefined;
 
-        try {
-          return await placeOrder(userId, {
-            confirmationId: args.confirmation_id,
-            addressId: args.address_id,
-            budgetConfirmed: args.budget_confirmed,
-            highValueConfirmed: args.high_value_confirmed,
-          });
-        } catch (error) {
-          return wrapToolError(error);
-        }
-      },
-    }),
+            if (
+              toolName === 'preview_order' &&
+              !errorCode &&
+              typeof payload.confirmationId === 'string'
+            ) {
+              previewCalledInCurrentRequest = true;
+              mintedInCurrentRequest.add(payload.confirmationId);
+            }
 
-    track_order: tool({
-      description: 'Track order status and ETA by exact order_id.',
-      inputSchema: z.object({
-        order_id: z.string().min(1).max(120),
-      }),
-      execute: async (args) => {
-        try {
-          return await trackOrder(userId, args.order_id);
-        } catch (error) {
-          return wrapToolError(error);
-        }
-      },
-    }),
+            logToolCall(toolName, Date.now() - started, errorCode);
+            return payload;
+          } catch (error) {
+            logToolCall(toolName, Date.now() - started, 'MCP_TRANSPORT_ERROR');
+            return {
+              status: 502,
+              error: {
+                code: 'MCP_TRANSPORT_ERROR',
+                message:
+                  error instanceof Error ? error.message : 'MCP tool execution failed.',
+              },
+            };
+          }
+        },
+      });
+    }
 
-    cancel_order: tool({
-      description: 'Cancel an order if it is still in PLACED or ACCEPTED stage (first 60 seconds).',
-      inputSchema: z.object({
-        order_id: z.string().min(1).max(120),
-      }),
-      execute: async (args) => {
-        try {
-          return await cancelOrder(userId, args.order_id);
-        } catch (error) {
-          return wrapToolError(error);
-        }
-      },
-    }),
-  };
+    return {
+      tools: wrappedTools,
+      close: () => client.close().catch(() => undefined),
+    };
+  } catch (error) {
+    await client.close().catch(() => undefined);
+    throw error;
+  }
 }

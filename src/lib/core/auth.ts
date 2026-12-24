@@ -314,6 +314,14 @@ export async function mintUserToken(userId: string, label = 'default') {
   return { id, label, token };
 }
 
+/** Deletes an ephemeral per-request token owned by `userId`. */
+export async function deleteUserTokenById(userId: string, tokenId: string) {
+  const db = getDb();
+  await db
+    .delete(apiTokens)
+    .where(and(eq(apiTokens.id, tokenId), eq(apiTokens.userId, userId)));
+}
+
 /** Lists active/revoked token metadata for a user without exposing token values or hashes. */
 export async function listUserTokens(userId: string) {
   const db = getDb();

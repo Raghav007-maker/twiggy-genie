@@ -79,16 +79,21 @@ export function GenieChat({ onToolActivity }: GenieChatProps) {
   function handleConfirmClick(preview: PreviewPayload) {
     if (preview.requiresHighValueConfirm && highValueStepOneConfirmedId !== preview.confirmationId) {
       setHighValueStepOneConfirmedId(preview.confirmationId);
+      void submitText('Yes, I confirm step 1 for above ₹2,000.');
       return;
     }
     setHighValueStepOneConfirmedId(null);
-    const extra = [
-      preview.overProfileBudget ? 'I confirm exceeding my profile budget.' : '',
-      preview.requiresHighValueConfirm ? 'I give my second confirmation for above ₹2,000.' : '',
-    ]
-      .filter(Boolean)
-      .join(' ');
-    void submitText(`Yes, confirm and place order. ${extra}`.trim());
+    if (preview.requiresHighValueConfirm) {
+      const budgetSuffix = preview.overProfileBudget
+        ? ' I confirm exceeding my profile budget.'
+        : '';
+      void submitText(`Yes, second confirmation to place the order.${budgetSuffix}`);
+      return;
+    }
+    const budgetSuffix = preview.overProfileBudget
+      ? ' I confirm exceeding my profile budget.'
+      : '';
+    void submitText(`Yes, confirm and place order.${budgetSuffix}`);
   }
 
   return (

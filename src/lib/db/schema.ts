@@ -274,6 +274,7 @@ export const confirmations = pgTable(
     cartVersion: integer('cart_version').notNull(),
     total: integer('total').notNull(),
     requiresHighValueConfirm: boolean('requires_high_value_confirm').notNull().default(false),
+    highValueStep1At: timestamp('high_value_step1_at', { withTimezone: true }),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     consumedAt: timestamp('consumed_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

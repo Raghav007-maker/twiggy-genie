@@ -131,3 +131,10 @@ Safety rules, then MCP, then Genie flow, then evals, then deployment and docs, t
 ## 12. End-of-task report
 
 What changed, files touched, checks run with counts, live verification (only if really done), open risks, and what the owner must do.
+
+**Impact check for every fix**
+- Before editing, find every caller and dependency of the code you will change (REST routes, MCP tools, Genie, UI, schema and tests), and list the affected files.
+- If an input, output, error code or rule changes, update every affected file in the same change.
+- After editing, run the full test suite, type check and build, not only the tests for the edited file.
+- If a fix breaks something that worked, fix it or revert before moving on. Never weaken a test to hide it.
+- Report which dependent files you checked, and what you could not verify.

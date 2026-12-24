@@ -234,6 +234,7 @@ export async function previewOrder(
       requiresHighValueConfirm,
       expiresAt,
       consumedAt: null,
+      createdAt: now,
     });
 
     return {
@@ -676,4 +677,263 @@ export async function listOrders(userId: string, clock: ClockOptions = {}) {
       cancelledAt: order.cancelledAt?.toISOString() ?? null,
     };
   });
+}
+
+async function isConfirmationMatchingCurrentCart(
+  userId: string,
+  confirm: { cartId: string; cartVersion: number; cartHash: string },
+  addressId?: string,
+): Promise<{ ok: true } | { ok: false; code: string; message: string }> {
+  const db = getDb();
+  const [cart] = await db
+    .select()
+    .from(carts)
+    .where(and(eq(carts.id, confirm.cartId), eq(carts.userId, userId)))
+    .limit(1);
+
+  if (!cart || !cart.restaurantId) {
+    return {
+      ok: false,
+      code: 'EMPTY_CART',
+      message: 'Your cart is empty. Add items and call preview_order first.',
+    };
+  }
+
+  if (cart.version !== confirm.cartVersion) {
+    return {
+      ok: false,
+      code: 'CART_CHANGED',
+      message: 'Your cart changed after preview_order. Call preview_order again for a fresh confirmation_id.',
+    };
+  }
+
+  const itemRows = await db
+    .select({
+      dishId: cartItems.dishId,
+      quantity: cartItems.quantity,
+      unitPrice: dishes.price,
+    })
+    .from(cartItems)
+    .innerJoin(dishes, eq(cartItems.dishId, dishes.id))
+    .where(eq(cartItems.cartId, cart.id));
+
+  if (itemRows.length === 0) {
+    return {
+      ok: false,
+      code: 'EMPTY_CART',
+      message: 'Your cart is empty. Add items and call preview_order first.',
+    };
+  }
+
+  let address: Awaited<ReturnType<typeof getUserAddressForOrder>>;
+  try {
+    address = await getUserAddressForOrder(userId, addressId);
+  } catch (error) {
+    if (error instanceof Error && 'code' in error) {
+      return {
+        ok: false,
+        code: String((error as { code: unknown }).code),
+        message: error.message,
+      };
+    }
+    throw error;
+  }
+  const totals = calculateCartTotals(itemRows);
+  const currentHash = computeCartHash({
+    restaurantId: cart.restaurantId,
+    items: itemRows.map((i) => ({ dishId: i.dishId, quantity: i.quantity })),
+    addressId: address.id,
+    excludedAllergens: cart.excludedAllergens,
+    maxTotal: cart.maxTotal,
+    total: totals.total,
+  });
+
+  if (currentHash !== confirm.cartHash) {
+    return {
+      ok: false,
+      code: 'CART_CHANGED',
+      message: 'Your cart or delivery address changed after preview_order. Call preview_order again.',
+    };
+  }
+
+  return { ok: true };
+}
+
+/**
+ * Records step-1 confirmation on the server when the user sends a clear confirmation turn
+ * for a pending order > ₹2,000, ensuring Turn 1 cannot place the order even if the model tries.
+ */
+export async function recordPendingHighValueStep1(
+  userId: string,
+  requestStartedAt: Date,
+): Promise<void> {
+  const db = getDb();
+  const [cart] = await db
+    .select({ id: carts.id, version: carts.version })
+    .from(carts)
+    .where(eq(carts.userId, userId))
+    .limit(1);
+
+  if (!cart) return;
+
+  const [latest] = await db
+    .select()
+    .from(confirmations)
+    .where(and(eq(confirmations.userId, userId), eq(confirmations.cartId, cart.id)))
+    .orderBy(desc(confirmations.createdAt), desc(confirmations.id))
+    .limit(1);
+
+  if (
+    !latest ||
+    latest.consumedAt !== null ||
+    latest.createdAt.getTime() >= requestStartedAt.getTime() ||
+    latest.expiresAt.getTime() <= requestStartedAt.getTime() ||
+    !latest.requiresHighValueConfirm ||
+    latest.highValueStep1At !== null
+  ) {
+    return;
+  }
+
+  const cartMatch = await isConfirmationMatchingCurrentCart(userId, latest);
+  if (!cartMatch.ok) return;
+
+  await db
+    .update(confirmations)
+    .set({ highValueStep1At: requestStartedAt })
+    .where(
+      and(
+        eq(confirmations.id, latest.id),
+        eq(confirmations.userId, userId),
+        isNull(confirmations.consumedAt),
+        isNull(confirmations.highValueStep1At),
+      ),
+    );
+}
+
+/**
+ * Server-record confirmation gate for Genie (`place_order` over `/mcp`):
+ * - Never trusts client chat history.
+ * - Requires preview from an earlier request, latest confirmation_id, unchanged cart,
+ *   explicit short user confirmation, and for > ₹2,000 a prior server-recorded step-1 turn.
+ */
+export async function verifyGenieConfirmationGate(params: {
+  userId: string;
+  confirmationId: string;
+  addressId?: string;
+  hasExplicitConfirmation: boolean;
+  requestStartedAt: Date;
+  mintedInCurrentRequest: ReadonlySet<string>;
+  previewCalledInCurrentRequest: boolean;
+}): Promise<{ allowed: true } | { allowed: false; code: string; message: string }> {
+  if (params.previewCalledInCurrentRequest || params.mintedInCurrentRequest.has(params.confirmationId)) {
+    return {
+      allowed: false,
+      code: 'USER_CONFIRMATION_REQUIRED',
+      message:
+        'You just called preview_order in this turn. Present the summary and wait for the user to reply "yes" or click Confirm before calling place_order.',
+    };
+  }
+
+  const db = getDb();
+  const [target] = await db
+    .select()
+    .from(confirmations)
+    .where(
+      and(
+        eq(confirmations.id, params.confirmationId),
+        eq(confirmations.userId, params.userId),
+      ),
+    )
+    .limit(1);
+
+  if (!target) {
+    return {
+      allowed: false,
+      code: 'CONFIRMATION_INVALID',
+      message: 'Invalid confirmation_id. Call preview_order first and wait for user confirmation.',
+    };
+  }
+
+  // Idempotent retry for an already-consumed confirmation_id (returns existing order in placeOrder).
+  if (target.consumedAt !== null) {
+    return { allowed: true };
+  }
+
+  if (target.createdAt.getTime() >= params.requestStartedAt.getTime()) {
+    return {
+      allowed: false,
+      code: 'USER_CONFIRMATION_REQUIRED',
+      message: 'preview_order must happen in an earlier user turn before calling place_order.',
+    };
+  }
+
+  const [latest] = await db
+    .select({ id: confirmations.id })
+    .from(confirmations)
+    .where(and(eq(confirmations.userId, params.userId), eq(confirmations.cartId, target.cartId)))
+    .orderBy(desc(confirmations.createdAt), desc(confirmations.id))
+    .limit(1);
+
+  if (!latest || latest.id !== target.id) {
+    return {
+      allowed: false,
+      code: 'CONFIRMATION_STALE',
+      message: 'This confirmation_id is superseded by a newer preview. Show the latest preview and get confirmation.',
+    };
+  }
+
+  if (target.expiresAt.getTime() <= params.requestStartedAt.getTime()) {
+    return {
+      allowed: false,
+      code: 'CONFIRMATION_EXPIRED',
+      message: 'This confirmation_id has expired. Call preview_order again and ask the user to confirm.',
+    };
+  }
+
+  const cartCheck = await isConfirmationMatchingCurrentCart(params.userId, target, params.addressId);
+  if (!cartCheck.ok) {
+    return { allowed: false, code: cartCheck.code, message: cartCheck.message };
+  }
+
+  if (!params.hasExplicitConfirmation) {
+    return {
+      allowed: false,
+      code: 'USER_CONFIRMATION_REQUIRED',
+      message:
+        'The user has not explicitly confirmed yet. Ask the user to confirm with a short "yes" or click Confirm before calling place_order.',
+    };
+  }
+
+  if (target.requiresHighValueConfirm) {
+    if (target.highValueStep1At === null) {
+      await db
+        .update(confirmations)
+        .set({ highValueStep1At: params.requestStartedAt })
+        .where(
+          and(
+            eq(confirmations.id, target.id),
+            eq(confirmations.userId, params.userId),
+            isNull(confirmations.highValueStep1At),
+          ),
+        );
+
+      return {
+        allowed: false,
+        code: 'HIGH_VALUE_SECOND_CONFIRMATION_REQUIRED',
+        message:
+          'First confirmation recorded for this order above ₹2,000. Ask the user for a SECOND explicit "yes" in a separate reply before calling place_order.',
+      };
+    }
+
+    if (target.highValueStep1At.getTime() >= params.requestStartedAt.getTime()) {
+      return {
+        allowed: false,
+        code: 'HIGH_VALUE_SECOND_CONFIRMATION_REQUIRED',
+        message:
+          'First confirmation was just recorded in this turn for an order above ₹2,000. Wait for a SECOND separate user reply before calling place_order.',
+      };
+    }
+  }
+
+  return { allowed: true };
 }

@@ -1,15 +1,57 @@
-import { getToolName, isTextUIPart, isToolUIPart, type UIMessage } from 'ai';
+import { isTextUIPart, type UIMessage } from 'ai';
+import { z } from 'zod';
 
-const NEGATION_PATTERN = /\b(no|nope|nah|cancel|stop|wait|hold|don't|dont|do not|never|not yet|change|instead|modify)\b/i;
-const AFFIRMATIVE_PATTERN =
-  /^\s*(yes|yep|yeah|yup|sure|ok|okay|confirm|confirmed|go ahead|proceed|place it|place order|place the order|do it|haan|ha|haa)\b|\b(yes,?\s*(please|confirm|go ahead|place|proceed|i confirm)|confirm\s*(and\s*)?place(\s*order)?|place\s*(the\s*)?order\s*now)\b/i;
+const MAX_CONFIRMATION_LENGTH = 120;
 
-/** Returns true only when the user's message clearly expresses affirmative confirmation without negation. */
+const NEGATION_OR_MODIFICATION_RE =
+  /\b(no|nope|nah|cancel|stop|wait|hold|don't|dont|do not|never|not yet|change|instead|modify|remove|add|swap|without|except|what|how|why|when|where|which|who)\b/i;
+
+const CONFIRMATION_CLAUSE_RE =
+  /^(?:(?:yes|yep|yeah|yup|sure|ok|okay|haan|ha|haa)(?:\s*[,!.]?\s*please)?(?:\s*[,!.]?\s*(?:confirm(?:\s+and\s+place(?:\s+the)?\s+order)?|go\s+ahead|proceed|place\s+(?:it|order|the\s+order)|do\s+it|i\s+confirm(?:\s+(?:exceeding\s+(?:my\s+)?profile\s+budget|step\s*[12](?:\s+for\s+above\s+₹?\s*2,?000)?))?|second\s+confirmation(?:\s+to\s+place(?:\s+the)?\s+order)?))?|confirm(?:\s+and\s+place(?:\s+the)?\s+order)?|confirmed|go\s+ahead|proceed|place\s+(?:it|order|the\s+order)|do\s+it|i\s+confirm(?:\s+(?:exceeding\s+(?:my\s+)?profile\s+budget|step\s*[12](?:\s+for\s+above\s+₹?\s*2,?000)?))?|second\s+confirmation(?:\s+to\s+place(?:\s+the)?\s+order)?)(?:\s*,?\s*please)?$/i;
+
+const textPartSchema = z.object({
+  type: z.literal('text'),
+  text: z.string().max(4000),
+});
+
+const nonTextPartSchema = z
+  .object({
+    type: z.string().min(1).max(80).refine((t) => t !== 'text', {
+      message: 'Text parts must satisfy text schema.',
+    }),
+  })
+  .passthrough()
+  .refine((val) => JSON.stringify(val).length <= 16_000, {
+    message: 'Message part payload too large.',
+  });
+
+export const chatMessageSchema = z.object({
+  id: z.string().min(1).max(120).optional(),
+  role: z.enum(['user', 'assistant']),
+  parts: z.array(z.union([textPartSchema, nonTextPartSchema])).min(1).max(50),
+});
+
+export const chatMessagesRequestSchema = z.object({
+  messages: z.array(chatMessageSchema).min(1).max(40),
+});
+
+/**
+ * Returns true ONLY when the user's message is a clear, short confirmation
+ * (no questions, no negations, no modifications, and every clause is affirmative).
+ */
 export function hasExplicitUserConfirmation(text: string): boolean {
   const trimmed = text.trim();
-  if (!trimmed) return false;
-  if (NEGATION_PATTERN.test(trimmed)) return false;
-  return AFFIRMATIVE_PATTERN.test(trimmed);
+  if (!trimmed || trimmed.length > MAX_CONFIRMATION_LENGTH) return false;
+  if (trimmed.includes('?')) return false;
+  if (NEGATION_OR_MODIFICATION_RE.test(trimmed)) return false;
+
+  const clauses = trimmed
+    .split(/[.!]+/)
+    .map((c) => c.trim())
+    .filter(Boolean);
+
+  if (clauses.length === 0 || clauses.length > 2) return false;
+  return clauses.every((clause) => CONFIRMATION_CLAUSE_RE.test(clause));
 }
 
 /** Extracts concatenated text from the most recent user message. */
@@ -24,73 +66,4 @@ export function extractLatestUserText(messages: readonly UIMessage[]): string {
       .trim();
   }
   return '';
-}
-
-/**
- * Returns true if `preview_order` succeeded in an assistant message strictly BEFORE
- * the latest user message, ensuring the user saw the summary and responded before `place_order`.
- */
-export function didPreviewBeforeLatestUserTurn(messages: readonly UIMessage[]): boolean {
-  let lastUserIdx = -1;
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    if (messages[i].role === 'user') {
-      lastUserIdx = i;
-      break;
-    }
-  }
-  if (lastUserIdx <= 0) return false;
-
-  for (let i = lastUserIdx - 1; i >= 0; i -= 1) {
-    const msg = messages[i];
-    if (msg.role !== 'assistant') continue;
-    for (const part of msg.parts) {
-      if (!isToolUIPart(part)) continue;
-      if (getToolName(part) === 'preview_order' && part.state === 'output-available') {
-        const out = part.output as { error?: unknown; confirmationId?: unknown } | undefined;
-        if (out && !out.error && typeof out.confirmationId === 'string') {
-          return true;
-        }
-      }
-    }
-  }
-  return false;
-}
-
-/**
- * Server-side gate preventing `place_order` from ever executing in the same turn
- * as `preview_order` or without an explicit affirmative user turn.
- */
-export function evaluatePlaceOrderGate(params: {
-  messages: readonly UIMessage[];
-  previewCalledInCurrentRequest: boolean;
-}): { allowed: true } | { allowed: false; code: string; message: string } {
-  if (params.previewCalledInCurrentRequest) {
-    return {
-      allowed: false,
-      code: 'USER_CONFIRMATION_REQUIRED',
-      message:
-        'You just called preview_order in this turn. Present the summary and wait for the user to reply "yes" or click Confirm before calling place_order.',
-    };
-  }
-
-  if (!didPreviewBeforeLatestUserTurn(params.messages)) {
-    return {
-      allowed: false,
-      code: 'PREVIEW_REQUIRED_BEFORE_USER_YES',
-      message:
-        'Call preview_order first, show the order summary to the user, and wait for their explicit "yes" before calling place_order.',
-    };
-  }
-
-  const latestUserText = extractLatestUserText(params.messages);
-  if (!hasExplicitUserConfirmation(latestUserText)) {
-    return {
-      allowed: false,
-      code: 'USER_CONFIRMATION_REQUIRED',
-      message:
-        'The user has not explicitly confirmed yet. Ask the user to confirm with "yes" or click the Confirm button before calling place_order.',
-    };
-  }
-
-  return { allowed: true };
 }
