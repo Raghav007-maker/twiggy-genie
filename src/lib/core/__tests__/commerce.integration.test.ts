@@ -9,6 +9,7 @@ import {
   authenticateBearerToken,
   createEvalUserAndToken,
   hashApiToken,
+  mintUserToken,
 } from '../auth';
 import { addToCart, clearCart, updateCartMaxTotalFromUi, viewCart } from '../cart';
 import { getMenu, searchRestaurants } from '../catalogue';
@@ -624,5 +625,17 @@ describe.skipIf(!hasTestDb)('Phase 2 commerce integration (Neon test branch)', (
       .from(addresses)
       .where(eq(addresses.userId, freshUserId));
     expect(rows.filter((r) => r.isDefault)).toHaveLength(1);
+  }, 30_000);
+
+  it('rejects expired temporary tokens and accepts unexpired ones', async () => {
+    const u = await makeEvalUser({ diet: 'veg', allergens: [], city: 'Bengaluru' });
+    const expired = await mintUserToken(u.userId, 'genie-ephemeral', new Date(Date.now() - 5_000));
+    await expect(authenticateBearerToken(`Bearer ${expired.token}`)).rejects.toMatchObject({
+      status: 401,
+    });
+
+    const valid = await mintUserToken(u.userId, 'genie-ephemeral', new Date(Date.now() + 60_000));
+    const auth = await authenticateBearerToken(`Bearer ${valid.token}`);
+    expect(auth.userId).toBe(u.userId);
   }, 30_000);
 });

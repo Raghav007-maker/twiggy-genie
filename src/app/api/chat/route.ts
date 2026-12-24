@@ -24,7 +24,10 @@ import {
 import { getChatRateLimits } from '@/lib/core/config';
 import { AppError, badRequest } from '@/lib/core/errors';
 import { errorJsonNoStore, parseJsonBody } from '@/lib/core/http';
-import { recordPendingHighValueStep1 } from '@/lib/core/orders';
+import {
+  expirePendingConfirmationsForUser,
+  recordPendingHighValueStep1,
+} from '@/lib/core/orders';
 import { getUserProfileAndAddress } from '@/lib/core/profile';
 
 export async function POST(request: Request) {
@@ -69,6 +72,8 @@ export async function POST(request: Request) {
 
     if (hasExplicitUserConfirmation(latestUserText)) {
       await recordPendingHighValueStep1(userId, requestStartedAt);
+    } else {
+      await expirePendingConfirmationsForUser(userId, requestStartedAt);
     }
 
     const { profile, address } = await getUserProfileAndAddress(userId);
@@ -83,7 +88,11 @@ export async function POST(request: Request) {
       }
       mcpBearerToken = incoming;
     } else {
-      const minted = await mintUserToken(userId, 'genie-ephemeral');
+      const minted = await mintUserToken(
+        userId,
+        'genie-ephemeral',
+        new Date(Date.now() + 5 * 60_000),
+      );
       mcpBearerToken = minted.token;
       ephemeralTokenId = minted.id;
     }
@@ -104,7 +113,7 @@ export async function POST(request: Request) {
       }
     };
 
-    const modelId = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+    const modelId = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
     const historyForModel = trimChatHistoryForModel(messages, 16);
 
     const result = streamText({

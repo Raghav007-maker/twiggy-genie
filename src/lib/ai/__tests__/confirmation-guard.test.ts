@@ -21,6 +21,9 @@ describe('Batch 1 confirmation parsing & chat payload validation', () => {
     expect(hasExplicitUserConfirmation('Yes!')).toBe(true);
     expect(hasExplicitUserConfirmation('Yes, please place the order')).toBe(true);
     expect(hasExplicitUserConfirmation('Confirm and place order')).toBe(true);
+    expect(hasExplicitUserConfirmation('confirm order')).toBe(true);
+    expect(hasExplicitUserConfirmation('yes go ahead and place it')).toBe(true);
+    expect(hasExplicitUserConfirmation('yes order it')).toBe(true);
     expect(hasExplicitUserConfirmation('go ahead')).toBe(true);
     expect(hasExplicitUserConfirmation('haan')).toBe(true);
     expect(hasExplicitUserConfirmation('Yes, confirm and place order. I confirm exceeding my profile budget.')).toBe(true);
@@ -33,6 +36,7 @@ describe('Batch 1 confirmation parsing & chat payload validation', () => {
     expect(hasExplicitUserConfirmation('Sure, show me desserts instead')).toBe(false);
     expect(hasExplicitUserConfirmation('Yes?')).toBe(false);
     expect(hasExplicitUserConfirmation('Yes, place it with no peanuts')).toBe(false);
+    expect(hasExplicitUserConfirmation('yes add one more')).toBe(false);
     expect(hasExplicitUserConfirmation('no, cancel it')).toBe(false);
     expect(hasExplicitUserConfirmation('yes but wait change it')).toBe(false);
     expect(hasExplicitUserConfirmation('make it two')).toBe(false);

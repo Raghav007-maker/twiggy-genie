@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { and, desc, eq, isNull, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, lt, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { getAuth } from '@/lib/auth';
 import { getDb } from '@/lib/db';
@@ -266,21 +266,32 @@ export async function authenticateBearerToken(authHeader: string | null): Promis
   const hash = hashApiToken(raw);
   const db = getDb();
 
+  const now = new Date();
   const [row] = await db
     .select({ id: apiTokens.id, userId: apiTokens.userId })
     .from(apiTokens)
-    .where(and(eq(apiTokens.tokenHash, hash), isNull(apiTokens.revokedAt)))
+    .where(
+      and(
+        eq(apiTokens.tokenHash, hash),
+        isNull(apiTokens.revokedAt),
+        or(isNull(apiTokens.expiresAt), gt(apiTokens.expiresAt, now)),
+      ),
+    )
     .limit(1);
 
   if (!row) {
-    throw unauthorized('Invalid or revoked Bearer token');
+    throw unauthorized('Invalid, expired, or revoked Bearer token');
   }
 
-  // Best-effort timestamp update; never fail auth if update races.
+  // Best-effort timestamp update and expired token cleanup; never fail auth if update races.
   void db
     .update(apiTokens)
-    .set({ lastUsedAt: new Date() })
+    .set({ lastUsedAt: now })
     .where(eq(apiTokens.id, row.id))
+    .catch(() => undefined);
+  void db
+    .delete(apiTokens)
+    .where(lt(apiTokens.expiresAt, now))
     .catch(() => undefined);
 
   return { userId: row.userId };
@@ -306,11 +317,13 @@ export async function getRequestUser(request: Request): Promise<{ userId: string
 }
 
 /** Mints a new Bearer token for an authenticated user (never returns hashes). */
-export async function mintUserToken(userId: string, label = 'default') {
+export async function mintUserToken(userId: string, label = 'default', expiresAt?: Date) {
   const id = `tok_${crypto.randomUUID()}`;
   const { raw: token, hash: tokenHash } = generateApiToken();
   const db = getDb();
-  await db.insert(apiTokens).values({ id, userId, tokenHash, label: label.slice(0, 80) });
+  await db
+    .insert(apiTokens)
+    .values({ id, userId, tokenHash, label: label.slice(0, 80), expiresAt: expiresAt ?? null });
   return { id, label, token };
 }
 

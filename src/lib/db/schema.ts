@@ -146,6 +146,7 @@ export const apiTokens = pgTable(
     label: text('label').notNull().default('default'),
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index('api_tokens_user_id_idx').on(table.userId)],

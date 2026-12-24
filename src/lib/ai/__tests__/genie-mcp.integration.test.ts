@@ -6,7 +6,7 @@ import { POST as chatPost } from '@/app/api/chat/route';
 import { POST as mcpPost } from '@/app/mcp/route';
 import { createEvalUserAndToken } from '@/lib/core/auth';
 import { addToCart } from '@/lib/core/cart';
-import { previewOrder } from '@/lib/core/orders';
+import { expirePendingConfirmationsForUser, previewOrder } from '@/lib/core/orders';
 import { getDb, getPool } from '@/lib/db';
 import { confirmations, user } from '@/lib/db/schema';
 import { createGenieMcpSession } from '../genie';
@@ -275,6 +275,34 @@ describe.skipIf(!hasTestDb)('Batch 1 Genie over /mcp + server-side confirmation 
     expect(badChatRes.status).toBe(400);
     const badChatJson = (await badChatRes.json()) as { error?: { code?: string } };
     expect(badChatJson.error?.code).toBe('INVALID_INPUT');
+  }, 60_000);
+
+  it('expires pending previews when a non-confirmation user message arrives so a later "yes" cannot approve the old preview (Item 3)', async () => {
+    const u = await makeUser();
+    const t0 = new Date(Date.now() - 10_000);
+    await addToCart(u.userId, { dishId: 'D0001', quantity: 1, mode: 'set' }, { now: t0, enforceOpenHours: false });
+    const preview = await previewOrder(u.userId, {}, { now: new Date(t0.getTime() + 1000), enforceOpenHours: false });
+
+    // Non-confirmation turn ("want dessert ideas?") expires pending previews on the server
+    await expirePendingConfirmationsForUser(u.userId, new Date(t0.getTime() + 2000));
+
+    // Later "yes" (e.g. answering "want dessert ideas?") must NOT allow placing the old preview
+    const session = await createGenieMcpSession({
+      userId: u.userId,
+      bearerToken: u.token,
+      mcpUrl: 'http://localhost:3000/mcp',
+      latestUserText: 'yes',
+      requestStartedAt: new Date(t0.getTime() + 3000),
+      fetchImpl: inProcessMcpFetch,
+    });
+    try {
+      const blocked = (await execTool(session, 'place_order', {
+        confirmation_id: preview.confirmationId,
+      })) as { error?: { code?: string } };
+      expect(blocked.error?.code).toBe('CONFIRMATION_EXPIRED');
+    } finally {
+      await session.close();
+    }
   }, 60_000);
 
   it('enforces per-IP rate limit on /api/chat even across rotating eval tokens (Finding 6)', async () => {

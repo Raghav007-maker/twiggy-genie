@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, lt, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '@/lib/db';
 import {
@@ -760,6 +760,29 @@ async function isConfirmationMatchingCurrentCart(
   }
 
   return { ok: true };
+}
+
+/**
+ * Expires any unconsumed pending confirmations for `userId` created before `now`
+ * so a subsequent non-confirmation user turn (e.g., answering "yes" to dessert ideas)
+ * cannot accidentally authorize an earlier preview.
+ */
+export async function expirePendingConfirmationsForUser(
+  userId: string,
+  now: Date = new Date(),
+): Promise<void> {
+  const db = getDb();
+  await db
+    .update(confirmations)
+    .set({ expiresAt: now })
+    .where(
+      and(
+        eq(confirmations.userId, userId),
+        isNull(confirmations.consumedAt),
+        lt(confirmations.createdAt, now),
+        gt(confirmations.expiresAt, now),
+      ),
+    );
 }
 
 /**
