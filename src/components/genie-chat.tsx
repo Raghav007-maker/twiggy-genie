@@ -3,6 +3,7 @@
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport, getToolName, isTextUIPart, isToolUIPart, type UIMessage } from 'ai';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { ChatMarkdown } from './chat-markdown';
 
 interface GenieChatProps {
   onToolActivity: () => Promise<void>;
@@ -201,11 +202,7 @@ export function GenieChat({ onToolActivity, cartVersion, cartEmpty }: GenieChatP
               >
                 {msg.parts.map((part, idx) => {
                   if (isTextUIPart(part)) {
-                    return (
-                      <div key={idx} className="whitespace-pre-wrap leading-relaxed">
-                        {part.text}
-                      </div>
-                    );
+                    return <ChatMarkdown key={idx} text={part.text} isUser={isUser} />;
                   }
 
                   if (isToolUIPart(part)) {
@@ -324,17 +321,19 @@ export function GenieChat({ onToolActivity, cartVersion, cartEmpty }: GenieChatP
         {error && (
           <div className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700" role="alert">
             <span>{error.message || 'Something went wrong while talking to Genie.'}</span>
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => {
-                clearError();
-                void regenerate();
-              }}
-              className="shrink-0 rounded-lg border border-red-300 bg-white px-2.5 py-1 font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
-            >
-              Retry
-            </button>
+            {!pendingPreview && (
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => {
+                  clearError();
+                  void regenerate();
+                }}
+                className="shrink-0 rounded-lg border border-red-300 bg-white px-2.5 py-1 font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
+              >
+                Retry
+              </button>
+            )}
           </div>
         )}
       </div>

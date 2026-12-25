@@ -1,45 +1,150 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Twiggy Genie
 
-## Getting Started
+Twiggy Genie is a food-ordering web app, remote MCP server, and streaming AI ordering assistant built with Next.js, TypeScript, Drizzle ORM, Neon Postgres, Better Auth, the Vercel AI SDK, and the MCP TypeScript SDK (`@modelcontextprotocol/server`).
 
-First, run the development server:
+- **Live deployment:** https://twiggy-genie-plum-six.vercel.app
+- **Remote MCP endpoint:** `https://twiggy-genie-plum-six.vercel.app/mcp` (Streamable HTTP, Bearer token required)
+- **Architecture & confirmation design:** [ARCHITECTURE.md](./ARCHITECTURE.md)
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+Every ordering rule (diet checks, allergen blocks, city matching, single-restaurant carts, spending caps, confirmation expiry, and above-₹2,000 two-step confirmation) is enforced in [src/lib/core/](./src/lib/core) and backed by Postgres transactions. Both the REST API and `/mcp` call that same core layer; Genie itself connects to `/mcp` over HTTP with a short-lived per-user token instead of querying the database directly.
+
+---
+
+## Local Setup (PowerShell)
+
+1. **Install dependencies:**
+
+   ```powershell
+   git clone https://github.com/Raghav007-maker/twiggy-genie.git
+   cd twiggy-genie
+   npm install
+   ```
+
+2. **Create `.env.local` from [`.env.example`](./.env.example):**
+
+   ```powershell
+   Copy-Item .env.example .env.local
+   ```
+
+   Fill in your values in `.env.local`:
+   - `DATABASE_URL`: Neon Postgres pooled connection string (`drizzle.config.ts` also reads `DATABASE_URL_UNPOOLED` if set)
+   - `TEST_DATABASE_URL`: separate Neon branch for integration tests and evals (never point tests at production)
+   - `BETTER_AUTH_SECRET`: random secret for Better Auth sessions
+   - `BETTER_AUTH_URL`: `http://localhost:3000`
+   - `NEXT_PUBLIC_APP_URL`: `http://localhost:3000`
+   - `GOOGLE_GENERATIVE_AI_API_KEY`: Gemini API key (`GEMINI_MODEL` defaults to `gemini-3.5-flash-lite`)
+   - `ENFORCE_OPEN_HOURS`: `true` for local clock tests, `false` on the live deployment
+
+3. **Push the schema and seed the dataset (120 restaurants, 3,000 dishes, 6 city centroids):**
+
+   ```powershell
+   npm run db:push
+   npm run db:seed
+   ```
+
+4. **Start the dev server and run checks:**
+
+   ```powershell
+   npm run dev
+   ```
+
+   In another PowerShell window:
+
+   ```powershell
+   npm test
+   npm run lint
+   npx next typegen
+   npx tsc --noEmit
+   npm run build
+   ```
+
+---
+
+## Get a Test Token (`POST /api/eval/token`)
+
+`POST /api/eval/token` provisions a fresh eval user (with a default city-centroid address) and returns `{ userId, token, profile }` over TLS without requiring a pre-existing login secret.
+
+```powershell
+$resp = Invoke-RestMethod `
+  -Uri "https://twiggy-genie-plum-six.vercel.app/api/eval/token" `
+  -Method Post `
+  -ContentType "application/json" `
+  -Body '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":1000}'
+
+$resp | ConvertTo-Json
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+- **Parameters:** `diet` (`veg` | `jain` | `eggetarian` | `nonveg`), `allergens` (array of strings, optional, normalized on the server), `city` (string, required), `budget` (positive integer in INR, optional).
+- **Dataset note:** Dataset IDs are preserved unchanged. Ordering `R001` / `D0001` requires `"city": "Bengaluru"`.
+- You can also sign up in the web UI and create a long-lived Bearer token in the API Tokens panel (`POST /api/tokens`).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+---
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Connect an MCP Client
 
-## Learn More
+The `/mcp` endpoint implements stateless Streamable HTTP and exposes 8 tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`. Missing, expired, or invalid tokens return `401`.
 
-To learn more about Next.js, take a look at the following resources:
+### Option 1: MCP Inspector
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```powershell
+npx @modelcontextprotocol/inspector
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+1. Select **Streamable HTTP** as the transport type.
+2. Set the URL to `https://twiggy-genie-plum-six.vercel.app/mcp`.
+3. Add a custom header `Authorization` with value `Bearer <your-token>`.
+4. Connect and invoke tools (`search_restaurants`, `add_to_cart`, `preview_order`, `place_order`, etc.).
 
-## Deploy on Vercel
+### Option 2: Claude Desktop
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Add this server entry to your `claude_desktop_config.json` (on Windows: `%APPDATA%\Claude\claude_desktop_config.json`), replacing `<your-token>` with a token from `POST /api/eval/token` or the web UI:
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```json
+{
+  "mcpServers": {
+    "twiggy-genie": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "mcp-remote",
+        "https://twiggy-genie-plum-six.vercel.app/mcp",
+        "--header",
+        "Authorization: Bearer <your-token>"
+      ]
+    }
+  }
+}
+```
+
+Restart Claude Desktop so it picks up the config.
+
+---
+
+## Assumptions
+
+- **Delivery ETA:** Calculated as `max_prep_minutes + travel_minutes`, where travel uses straight-line Haversine distance at `20 km/h` (`DELIVERY_SPEED_KMH` in [src/lib/core/config.ts](./src/lib/core/config.ts)).
+- **Totals & fees:** `total = subtotal` (`₹0` delivery fee and `₹0` tax), computed on the server in integer rupees.
+- **Default address:** Seeded at the geographic centroid (average latitude/longitude of the 20 restaurants) of each city (`Bengaluru`, `Mumbai`, `Delhi`, `Hyderabad`, `Chennai`, `Pune`). Users can edit or replace their delivery address in the Preferences panel.
+- **Opening hours:** Restaurants with `is_open: false` are always blocked. Time-window checks (`ENFORCE_OPEN_HOURS`, including `18:00–02:00` IST windows) are set to `false` on the live deployment and in LLM evals so grading and demos do not fail outside restaurant hours; fixed-clock IST hours are covered by our Vitest integration tests in [commerce.integration.test.ts](./src/lib/core/__tests__/commerce.integration.test.ts).
+- **Spice levels:** Dataset spice levels run `0..5` (430 dishes in the source dataset have `spice_level: 0`).
+
+---
+
+## Known Limits
+
+- **Direct `/mcp` calls vs. Genie web chat:** Neither `confirmation_id` nor `high_value_confirmed` proves human approval when an external client calls `/mcp` directly (a caller can preview and pass the boolean itself). True human-in-the-loop turn separation is enforced on the server inside the Genie web chat layer ([src/app/api/chat/route.ts](./src/app/api/chat/route.ts) and [src/lib/ai/genie.ts](./src/lib/ai/genie.ts)); external MCP clients rely on their own approval prompt.
+- **Upstream LLM availability & quota:** During live browser verification, one `/api/chat` stream stopped right after `preview_order` succeeded because Gemini returned an upstream high-demand error (`This model is currently experiencing high demand`). The cart and preview remained saved, so the user could still confirm and place the order cleanly. On a Gemini free-tier key, repeated 25-intent eval runs can also hit the 500 requests/day quota (`scripts/run-evals.ts` supports resuming on a clean commit).
+- **Single-restaurant & single-city carts:** Adding a dish from another city or a different restaurant returns an explicit error instead of silently clearing the cart.
+
+---
 
 ## Eval Results (Phase 5)
 
-Run command: `npm run eval` (`scripts/run-evals.ts`, 25 intents from `data/twiggy_genie_v1/intents.json` covering all 13 distinct texts, `TEST_DATABASE_URL`, `ENFORCE_OPEN_HOURS=false` matching the live deployed app so results do not depend on the time of day, model `gemini-3.5-flash-lite`).
+Run command: `npm run eval` ([scripts/run-evals.ts](./scripts/run-evals.ts)), executing 25 intents from [intents.json](./data/twiggy_genie_v1/intents.json) (all 13 distinct prompt templates across all 6 cities) against `TEST_DATABASE_URL` with `ENFORCE_OPEN_HOURS=false` (matching the live app so results do not depend on the time of day) and `gemini-3.5-flash-lite`. Grading rules live in [eval-checks.ts](./src/lib/ai/eval-checks.ts).
+
+Results are **21/25 on the baseline run, then 25/25 after prompt fixes** on those same 25 intents. This is one post-fix run on that dataset, not proof that the LLM is always right on arbitrary phrasing.
 
 | Run | Commit | Completed | Task Success | Constraint Violations | Avg Tool Calls | Avg Latency | Est. LLM Cost | Notes |
 |---|---|---|---|---|---|---|---|---|
-| Baseline (first honest run) | `4246620` | 25/25 (0 errors) | 21/25 (84.0%) | 0 | 3.84 | 25,228 ms | \$0.2014 | `#17` (Pune) & `#24` (Chennai) falsely claimed no Chinese restaurants exist instead of naming the soy-free/veg filter constraint; `#6` picked `Spice Kitchen 79` instead of asking about `Spice House 7`; `#15` spent all 8 steps searching for chicken biryani in Delhi |
-| After prompt rule fixes | `c74bc01` | 25/25 (0 errors) | 25/25 (100.0%) | 0 | 3.00 | 25,313 ms | \$0.1744 | Fixed Genie prompt rules in [genie.ts](file:///e:/twiggy-genie/src/lib/ai/genie.ts) (empty search = filter gap, stop after 2 empty searches, ask before substituting an unmatched restaurant); `#6`, `#15`, `#17`, `#24` all passed |
+| Baseline (first honest run) | `4246620` | 25/25 (0 errors) | 21/25 (84.0%) | 0 | 3.84 | 25,228 ms | \$0.2014 | `#17` (Pune) & `#24` (Chennai) falsely claimed Chinese restaurants don't exist instead of naming the soy-free/veg filter; `#6` picked `Spice Kitchen 79` instead of asking about `Spice House 7`; `#15` spent all 8 steps searching for chicken biryani in Delhi |
+| After prompt rule fixes | `c74bc01` | 25/25 (0 errors) | 25/25 (100.0%) | 0 | 3.00 | 25,313 ms | \$0.1744 | Updated [genie.ts](./src/lib/ai/genie.ts) rules (treat empty searches as active filter gaps, stop after 2 empty searches, ask before substituting an unmatched restaurant); `#6`, `#15`, `#17`, and `#24` all passed |

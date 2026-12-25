@@ -6,6 +6,7 @@ import {
   streamText,
   type UIMessage,
 } from 'ai';
+import { formatChatStreamError } from '@/lib/ai/chat-error';
 import {
   chatMessagesRequestSchema,
   classifyConfirmationIntent,
@@ -31,6 +32,8 @@ import {
   recordPendingHighValueStep1,
 } from '@/lib/core/orders';
 import { getUserProfileAndAddress } from '@/lib/core/profile';
+
+export const maxDuration = 60;
 
 export async function POST(request: Request) {
   let sessionCleanup: (() => Promise<void>) | null = null;
@@ -138,6 +141,7 @@ export async function POST(request: Request) {
       }),
       messages: await convertToModelMessages(historyForModel),
       tools: mcpSession.tools,
+      maxRetries: 3,
       stopWhen: isStepCount(8),
       timeout: { totalMs: 45_000 },
       onFinish: () => {
@@ -155,7 +159,7 @@ export async function POST(request: Request) {
       stream: result.toUIMessageStream({
         onError: (err) => {
           console.error('[chat] stream error:', err instanceof Error ? err.message : err);
-          return 'Genie could not complete that response. Please retry.';
+          return formatChatStreamError(err);
         },
       }),
       headers: {
