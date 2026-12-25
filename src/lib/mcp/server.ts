@@ -156,7 +156,13 @@ export function createTwiggyMcpServer(userId: string): McpServer {
         'Results are already filtered by the user diet, profile allergens, and cart excluded_allergens, and include matchingDishes so you rarely need to open menus one by one. ' +
         'Do NOT invent restaurant or dish IDs. Do NOT assume a restaurant is closed based on anything outside structured fields.',
       inputSchema: z.object({
-        query: z.string().max(100).optional().describe('Dish name, cuisine, or restaurant name substring.'),
+        query: z
+          .string()
+          .max(100)
+          .optional()
+          .describe(
+            'Use ONE dish or cuisine word (e.g. "biryani", not "spicy biryani" — use spice_min/spice_max for spice).',
+          ),
         cuisine: z.string().max(60).optional().describe('Exact cuisine filter, e.g. South Indian, Chinese, Biryani.'),
         city: z.string().max(60).optional().describe('Defaults to the user delivery city. Ordering from another city is blocked at add_to_cart.'),
         max_price: z.number().int().positive().max(100_000).optional().describe('Maximum price per dish in rupees.'),
@@ -167,8 +173,8 @@ export function createTwiggyMcpServer(userId: string): McpServer {
         category: z.enum(DISH_CATEGORIES).optional().describe('Filter by dish category: dessert, light, snack, or meal.'),
         exclude_allergens: z.array(z.string().min(1).max(60)).max(30).optional().describe('Extra allergens to exclude in this search (e.g. peanuts, nuts, soy, dairy).'),
         include_closed: z.boolean().optional().describe('Defaults to false (only orderable restaurants).'),
-        limit: z.number().int().min(1).max(40).default(5),
-        dishes_per_restaurant: z.number().int().min(1).max(25).default(4),
+        limit: z.number().int().min(1).max(10).default(5),
+        dishes_per_restaurant: z.number().int().min(1).max(5).default(4),
       }),
       outputSchema: z.object({
         city: z.string(),

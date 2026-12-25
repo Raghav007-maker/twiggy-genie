@@ -148,11 +148,8 @@ export function CartPanel({ cart, profile, address, orders, onRefresh }: CartPan
     const trimmedLine1 = addressLine1.trim();
     const trimmedLabel = addressLabel.trim() || 'Home';
     const cityChanged = profile && city !== profile.city;
-    const isOldDefaultCentroid =
-      address && address.line1 === `${address.city} Central (city centroid)`;
-
     const shouldSendAddress =
-      Boolean(trimmedLine1) && !(cityChanged && isOldDefaultCentroid && trimmedLine1 === address?.line1);
+      Boolean(trimmedLine1) && !(cityChanged && trimmedLine1 === address?.line1);
 
     const ok = await mutateJson(
       '/api/profile',
@@ -227,6 +224,8 @@ export function CartPanel({ cart, profile, address, orders, onRefresh }: CartPan
               <label className="block">
                 <span className="font-medium text-stone-700">City</span>
                 <select
+                  id="profile-city"
+                  name="city"
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
                   className="mt-1 w-full rounded-lg border border-stone-300 px-2 py-1.5 text-stone-900"
@@ -242,6 +241,8 @@ export function CartPanel({ cart, profile, address, orders, onRefresh }: CartPan
               <label className="block">
                 <span className="font-medium text-stone-700">Diet</span>
                 <select
+                  id="profile-diet"
+                  name="diet"
                   value={diet}
                   onChange={(e) => setDiet(e.target.value as ProfileSnapshot['diet'])}
                   className="mt-1 w-full rounded-lg border border-stone-300 px-2 py-1.5 text-stone-900"
@@ -259,6 +260,8 @@ export function CartPanel({ cart, profile, address, orders, onRefresh }: CartPan
               <label className="block">
                 <span className="font-medium text-stone-700">Label</span>
                 <input
+                  id="profile-address-label"
+                  name="addressLabel"
                   type="text"
                   maxLength={40}
                   value={addressLabel}
@@ -270,6 +273,8 @@ export function CartPanel({ cart, profile, address, orders, onRefresh }: CartPan
               <label className="block">
                 <span className="font-medium text-stone-700">Delivery Address</span>
                 <input
+                  id="profile-address-line1"
+                  name="addressLine1"
                   type="text"
                   maxLength={200}
                   value={addressLine1}
@@ -283,6 +288,8 @@ export function CartPanel({ cart, profile, address, orders, onRefresh }: CartPan
             <label className="block">
               <span className="font-medium text-stone-700">Profile Budget (₹, optional)</span>
               <input
+                id="profile-budget"
+                name="budget"
                 type="number"
                 min={1}
                 value={budget}
@@ -457,6 +464,8 @@ export function CartPanel({ cart, profile, address, orders, onRefresh }: CartPan
 
               <div className="mt-2 flex gap-1.5">
                 <input
+                  id="cart-cap-input"
+                  name="capInput"
                   type="number"
                   min={1}
                   value={capInput}

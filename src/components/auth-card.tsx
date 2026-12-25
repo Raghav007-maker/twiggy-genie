@@ -72,7 +72,9 @@ export function AuthCard({ onAuthenticated }: AuthCardProps) {
             </label>
             <input
               id="auth-name"
+              name="name"
               type="text"
+              autoComplete="name"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Raghav"
@@ -87,7 +89,9 @@ export function AuthCard({ onAuthenticated }: AuthCardProps) {
           </label>
           <input
             id="auth-email"
+            name="email"
             type="email"
+            autoComplete="email"
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
@@ -102,7 +106,9 @@ export function AuthCard({ onAuthenticated }: AuthCardProps) {
           </label>
           <input
             id="auth-password"
+            name="password"
             type="password"
+            autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
             required
             minLength={8}
             value={password}

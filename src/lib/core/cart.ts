@@ -162,7 +162,8 @@ export async function viewCart(
         openNow: availability.openNow,
         distanceKm: Math.round(distanceKm * 100) / 100,
       };
-      if (itemRows.length > 0) {
+      const crossCity = rest.city.toLowerCase() !== address.city.toLowerCase();
+      if (itemRows.length > 0 && !crossCity) {
         const longestPrep = Math.max(...itemRows.map((row) => row.prepMinutes));
         etaMinutes = calculateEtaMinutes(longestPrep, distanceKm);
       }
@@ -199,6 +200,11 @@ export async function viewCart(
     profile.budget !== null && totals.total > profile.budget;
   const requiresHighValueConfirm = totals.total > HIGH_VALUE_THRESHOLD;
 
+  if (restaurantSummary && restaurantSummary.city.toLowerCase() !== address.city.toLowerCase()) {
+    warnings.push(
+      `Cart is from ${restaurantSummary.city}, but your delivery city is ${address.city}. Clear your cart before ordering in ${address.city}.`,
+    );
+  }
   if (effectiveMaxExceeded) {
     warnings.push(`Cart total ₹${totals.total} exceeds hard cap ₹${cart.maxTotal}.`);
   }

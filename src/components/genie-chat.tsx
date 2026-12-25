@@ -30,9 +30,14 @@ const SUGGESTED_PROMPTS = [
   'Preview my order',
 ] as const;
 
-function getPendingPreview(messages: readonly UIMessage[]): PreviewPayload | null {
+export function getPendingPreview(messages: readonly UIMessage[]): PreviewPayload | null {
   let latestPreview: PreviewPayload | null = null;
   for (const msg of messages) {
+    if (msg.role === 'user') {
+      // Any new user message after a preview may expire it on the server; hide the stale button.
+      latestPreview = null;
+      continue;
+    }
     if (msg.role !== 'assistant') continue;
     for (const part of msg.parts) {
       if (!isToolUIPart(part) || part.state !== 'output-available') continue;
@@ -342,6 +347,8 @@ export function GenieChat({ onToolActivity, cartVersion, cartEmpty }: GenieChatP
         className="flex items-center gap-2 border-t border-stone-100 px-4 py-3"
       >
         <input
+          id="genie-chat-input"
+          name="message"
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}

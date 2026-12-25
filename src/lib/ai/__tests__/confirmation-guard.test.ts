@@ -2,8 +2,10 @@ import type { UIMessage } from 'ai';
 import { describe, expect, it } from 'vitest';
 import {
   chatMessagesRequestSchema,
+  classifyConfirmationIntent,
   extractLatestUserText,
   hasExplicitUserConfirmation,
+  prepareChatMessagesForValidation,
   trimChatHistoryForModel,
 } from '../confirmation-guard';
 
@@ -98,5 +100,79 @@ describe('Batch 1 confirmation parsing & chat payload validation', () => {
     expect(trimmed).toHaveLength(3);
     expect(trimmed[0].role).toBe('user');
     expect(trimmed.map((m) => m.id)).toEqual([history[2].id, 'a2', history[4].id]);
+  });
+
+  it('Bug 1: allows tool parts up to 64,000 characters while rejecting payloads over 64,000', () => {
+    const mediumToolPart = {
+      type: 'tool-search_restaurants',
+      toolCallId: 'call_1',
+      state: 'output-available',
+      input: { query: 'biryani' },
+      output: { data: 'x'.repeat(22_000) },
+    };
+    const okResult = chatMessagesRequestSchema.safeParse({
+      messages: [
+        userMsg('find biryani'),
+        { id: 'a1', role: 'assistant', parts: [mediumToolPart] },
+      ],
+    });
+    expect(okResult.success).toBe(true);
+
+    const hugeToolPart = {
+      ...mediumToolPart,
+      output: { data: 'x'.repeat(65_000) },
+    };
+    const failResult = chatMessagesRequestSchema.safeParse({
+      messages: [
+        userMsg('find biryani'),
+        { id: 'a2', role: 'assistant', parts: [hugeToolPart] },
+      ],
+    });
+    expect(failResult.success).toBe(false);
+  });
+
+  it('Bug 2: trims over-40 message histories and drops empty assistant messages before validation', () => {
+    const rawMessages = Array.from({ length: 46 }, (_, i) =>
+      i % 2 === 0
+        ? { id: `u_${i}`, role: 'user', parts: [{ type: 'text', text: `msg ${i}` }] }
+        : { id: `a_${i}`, role: 'assistant', parts: i === 41 ? [] : [{ type: 'text', text: `reply ${i}` }] },
+    );
+    rawMessages.push({ id: 'a_empty_text', role: 'assistant', parts: [{ type: 'text', text: '   ' }] });
+    rawMessages.push({ id: 'u_last', role: 'user', parts: [{ type: 'text', text: 'latest' }] });
+
+    const prepared = prepareChatMessagesForValidation({ messages: rawMessages }, 16);
+    const parsed = chatMessagesRequestSchema.safeParse(prepared);
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.messages.length).toBeLessThanOrEqual(16);
+      expect(parsed.data.messages[0].role).toBe('user');
+      expect(parsed.data.messages.at(-1)?.id).toBe('u_last');
+      expect(parsed.data.messages.some((m) => m.id === 'a_41' || m.id === 'a_empty_text')).toBe(false);
+    }
+  });
+
+  it('Bug 3: classifies confirmation into confirm, unclear (keep preview), and other (expire preview)', () => {
+    // Clear yes phrases must confirm
+    expect(classifyConfirmationIntent('yes confirm my order')).toBe('confirm');
+    expect(classifyConfirmationIntent('place my order')).toBe('confirm');
+    expect(classifyConfirmationIntent('yes thats correct')).toBe('confirm');
+    expect(classifyConfirmationIntent("yes, that's correct")).toBe('confirm');
+    expect(hasExplicitUserConfirmation('yes confirm my order')).toBe(true);
+    expect(hasExplicitUserConfirmation('place my order')).toBe(true);
+    expect(hasExplicitUserConfirmation('yes thats correct')).toBe(true);
+
+    // Unclear affirmative phrases must NOT place AND must NOT expire the preview
+    expect(classifyConfirmationIntent('yes please go ahead and confirm my food order')).toBe('unclear');
+    expect(classifyConfirmationIntent('yup sounds good to me')).toBe('unclear');
+    expect(hasExplicitUserConfirmation('yup sounds good to me')).toBe(false);
+
+    // Questions, negations, edits, and unrelated messages must expire the preview ('other')
+    expect(classifyConfirmationIntent('Okay, what is the ETA?')).toBe('other');
+    expect(classifyConfirmationIntent('Sure, show me desserts instead')).toBe('other');
+    expect(classifyConfirmationIntent('Yes, place it with no peanuts')).toBe('other');
+    expect(classifyConfirmationIntent('yes add one more')).toBe('other');
+    expect(classifyConfirmationIntent('no, cancel it')).toBe('other');
+    expect(classifyConfirmationIntent('find biryani')).toBe('other');
+    expect(classifyConfirmationIntent('make it two')).toBe('other');
   });
 });

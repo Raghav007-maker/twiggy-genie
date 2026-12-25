@@ -33,8 +33,8 @@ export const searchRestaurantsSchema = z.object({
   category: z.enum(DISH_CATEGORIES).optional(),
   excludeAllergens: z.array(z.string().min(1).max(60)).max(30).optional(),
   includeClosed: z.boolean().optional(),
-  limit: z.number().int().min(1).max(40).default(5),
-  dishesPerRestaurant: z.number().int().min(1).max(25).default(4),
+  limit: z.number().int().min(1).max(10).default(5),
+  dishesPerRestaurant: z.number().int().min(1).max(5).default(4),
 });
 
 export type SearchRestaurantsInput = z.infer<typeof searchRestaurantsSchema>;

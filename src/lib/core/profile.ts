@@ -194,8 +194,9 @@ export async function updateUserProfile(userId: string, input: UpdateProfileInpu
 
     if (parsed.address || targetCity) {
       const centroid = targetCity ?? (await resolveCityCentroid(effectiveCity));
-      const lat = parsed.address?.lat ?? centroid.lat;
-      const lng = parsed.address?.lng ?? centroid.lng;
+      const sameCity = effectiveCity.toLowerCase() === current.address.city.toLowerCase();
+      const lat = parsed.address?.lat ?? (sameCity ? current.address.lat : centroid.lat);
+      const lng = parsed.address?.lng ?? (sameCity ? current.address.lng : centroid.lng);
       const line1 = parsed.address?.line1 ?? `${centroid.city} Central (city centroid)`;
       const label = parsed.address?.label ?? 'Default';
 

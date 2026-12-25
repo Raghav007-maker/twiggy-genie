@@ -121,6 +121,7 @@ Keep answers current for: why the confirmation id lives in code, how the agent d
 
 ## 9. Git and secrets
 
+- **Do not commit anything before asking the user explicitly once.**
 - Commit small working steps with clear messages, and push. Never force-push.
 - Run `git status` before committing. Never commit `.env*` (except `.env.example`), keys or tokens.
 - Never use `drizzle-kit push --force`.

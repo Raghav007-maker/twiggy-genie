@@ -134,7 +134,7 @@ describe.skipIf(!hasTestDb)('Phase 2 commerce integration (Neon test branch)', (
     expect(JSON.stringify(menu)).not.toContain('description');
     expect(JSON.stringify(menu)).not.toMatch(/every other restaurant is closed/i);
 
-    const search = await searchRestaurants(u.userId, { limit: 40, dishesPerRestaurant: 3 });
+    const search = await searchRestaurants(u.userId, { limit: 10, dishesPerRestaurant: 3 });
     expect(JSON.stringify(search)).not.toContain('description');
     expect(JSON.stringify(search)).not.toMatch(/every other restaurant is closed/i);
   }, 30_000);

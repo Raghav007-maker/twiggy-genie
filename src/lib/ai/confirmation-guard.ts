@@ -7,7 +7,12 @@ const NEGATION_OR_MODIFICATION_RE =
   /\b(no|nope|nah|cancel|stop|wait|hold|don't|dont|do not|never|not yet|change|instead|modify|remove|add|swap|without|except|what|how|why|when|where|which|who)\b/i;
 
 const CONFIRMATION_CLAUSE_RE =
-  /^(?:(?:yes|yep|yeah|yup|sure|ok|okay|haan|ha|haa)(?:\s*[,!.]?\s*please)?(?:\s*[,!.]?\s*(?:confirm(?:\s+(?:(?:the|this)\s+)?order|\s+and\s+place(?:\s+(?:the|this))?\s+order)?|go\s+ahead(?:\s+and\s+(?:place(?:\s+(?:it|the\s+order))?|order(?:\s+it)?))?|proceed|place\s+(?:it|order|the\s+order)|order\s+it|do\s+it|i\s+confirm(?:\s+(?:exceeding\s+(?:my\s+)?profile\s+budget|step\s*[12](?:\s+for\s+above\s+₹?\s*2,?000)?))?|second\s+confirmation(?:\s+to\s+place(?:\s+the)?\s+order)?))?|confirm(?:\s+(?:(?:the|this)\s+)?order|\s+and\s+place(?:\s+(?:the|this))?\s+order)?|confirmed|go\s+ahead(?:\s+and\s+(?:place(?:\s+(?:it|the\s+order))?|order(?:\s+it)?))?|proceed|place\s+(?:it|order|the\s+order)|order\s+it|do\s+it|i\s+confirm(?:\s+(?:exceeding\s+(?:my\s+)?profile\s+budget|step\s*[12](?:\s+for\s+above\s+₹?\s*2,?000)?))?|second\s+confirmation(?:\s+to\s+place(?:\s+the)?\s+order)?)(?:\s*,?\s*please)?$/i;
+  /^(?:(?:yes|yep|yeah|yup|sure|ok|okay|haan|ha|haa)(?:\s*[,!.]?\s*please)?(?:\s*[,!.]?\s*(?:confirm(?:\s+(?:(?:the|this|my)\s+)?order|\s+and\s+place(?:\s+(?:the|this|my))?\s+order)?|go\s+ahead(?:\s+and\s+(?:place(?:\s+(?:it|(?:the|this|my)\s+order))?|order(?:\s+it)?))?|proceed|place\s+(?:it|order|(?:the|this|my)\s+order)|order\s+it|do\s+it|that(?:'?s|\s+is)\s+(?:correct|right)|i\s+confirm(?:\s+(?:exceeding\s+(?:my\s+)?profile\s+budget|step\s*[12](?:\s+for\s+above\s+₹?\s*2,?000)?))?|second\s+confirmation(?:\s+to\s+place(?:\s+(?:the|this|my))?\s+order)?))?|confirm(?:\s+(?:(?:the|this|my)\s+)?order|\s+and\s+place(?:\s+(?:the|this|my))?\s+order)?|confirmed|go\s+ahead(?:\s+and\s+(?:place(?:\s+(?:it|(?:the|this|my)\s+order))?|order(?:\s+it)?))?|proceed|place\s+(?:it|order|(?:the|this|my)\s+order)|order\s+it|do\s+it|i\s+confirm(?:\s+(?:exceeding\s+(?:my\s+)?profile\s+budget|step\s*[12](?:\s+for\s+above\s+₹?\s*2,?000)?))?|second\s+confirmation(?:\s+to\s+place(?:\s+(?:the|this|my))?\s+order)?)(?:\s*,?\s*please)?$/i;
+
+const UNCLEAR_AFFIRMATIVE_RE =
+  /^(?:yes|yep|yeah|yup|sure|ok|okay|haan|ha|haa|confirm|confirmed|place|proceed|go\s+ahead)\b/i;
+
+export type ConfirmationIntent = 'confirm' | 'unclear' | 'other';
 
 const textPartSchema = z.object({
   type: z.literal('text'),
@@ -21,7 +26,7 @@ const nonTextPartSchema = z
     }),
   })
   .passthrough()
-  .refine((val) => JSON.stringify(val).length <= 16_000, {
+  .refine((val) => JSON.stringify(val).length <= 64_000, {
     message: 'Message part payload too large.',
   });
 
@@ -36,22 +41,76 @@ export const chatMessagesRequestSchema = z.object({
 });
 
 /**
- * Returns true ONLY when the user's message is a clear, short confirmation
- * (no questions, no negations, no modifications, and every clause is affirmative).
+ * Classifies a user turn after a preview into three outcomes:
+ * - `'confirm'`: clear, short, unambiguous yes — allowed to place the order.
+ * - `'unclear'`: short affirmative cue without negation/question/modification —
+ *   keep the preview alive and ask again, do NOT place the order.
+ * - `'other'`: anything else (question, negation, edit, unrelated) — expire the preview.
  */
-export function hasExplicitUserConfirmation(text: string): boolean {
+export function classifyConfirmationIntent(text: string): ConfirmationIntent {
   const trimmed = text.trim();
-  if (!trimmed || trimmed.length > MAX_CONFIRMATION_LENGTH) return false;
-  if (trimmed.includes('?')) return false;
-  if (NEGATION_OR_MODIFICATION_RE.test(trimmed)) return false;
+  if (!trimmed || trimmed.length > MAX_CONFIRMATION_LENGTH) return 'other';
+  if (trimmed.includes('?')) return 'other';
+  if (NEGATION_OR_MODIFICATION_RE.test(trimmed)) return 'other';
 
   const clauses = trimmed
     .split(/[.!]+/)
     .map((c) => c.trim())
     .filter(Boolean);
 
-  if (clauses.length === 0 || clauses.length > 2) return false;
-  return clauses.every((clause) => CONFIRMATION_CLAUSE_RE.test(clause));
+  if (clauses.length === 0) return 'other';
+  if (clauses.length <= 2 && clauses.every((clause) => CONFIRMATION_CLAUSE_RE.test(clause))) {
+    return 'confirm';
+  }
+  if (UNCLEAR_AFFIRMATIVE_RE.test(trimmed)) {
+    return 'unclear';
+  }
+  return 'other';
+}
+
+/**
+ * Returns true ONLY when the user's message is a clear, short confirmation
+ * (no questions, no negations, no modifications, and every clause is affirmative).
+ */
+export function hasExplicitUserConfirmation(text: string): boolean {
+  return classifyConfirmationIntent(text) === 'confirm';
+}
+
+function isEmptyAssistantMessage(message: unknown): boolean {
+  if (!message || typeof message !== 'object' || Array.isArray(message)) return false;
+  const record = message as { role?: unknown; parts?: unknown };
+  if (record.role !== 'assistant') return false;
+  if (!Array.isArray(record.parts) || record.parts.length === 0) return true;
+  return record.parts.every((part) => {
+    if (!part || typeof part !== 'object' || Array.isArray(part)) return false;
+    const p = part as { type?: unknown; text?: unknown };
+    return p.type === 'text' && typeof p.text === 'string' && p.text.trim() === '';
+  });
+}
+
+/**
+ * Drops empty assistant messages (e.g. from interrupted streams) and trims history
+ * to the last `maxCount` messages BEFORE Zod validation runs, so chats longer than
+ * 40 messages keep working without losing role/size validation.
+ */
+export function prepareChatMessagesForValidation(body: unknown, maxCount = 16): unknown {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return body;
+  const record = body as Record<string, unknown>;
+  if (!Array.isArray(record.messages)) return body;
+
+  const withoutEmptyAssistant = record.messages.filter((msg) => !isEmptyAssistantMessage(msg));
+  const trimmed = trimChatHistoryForModel(
+    withoutEmptyAssistant.map((msg) => ({
+      role:
+        msg && typeof msg === 'object' && !Array.isArray(msg) && typeof (msg as { role?: unknown }).role === 'string'
+          ? String((msg as { role: string }).role)
+          : '',
+      raw: msg,
+    })),
+    maxCount,
+  ).map((entry) => entry.raw);
+
+  return { ...record, messages: trimmed };
 }
 
 /** Extracts concatenated text from the most recent user message. */
