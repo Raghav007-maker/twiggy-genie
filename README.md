@@ -42,3 +42,4 @@ Run command: `npm run eval` (`scripts/run-evals.ts`, 25 intents from `data/twigg
 | Run | Commit | Completed | Task Success | Constraint Violations | Avg Tool Calls | Avg Latency | Est. LLM Cost | Notes |
 |---|---|---|---|---|---|---|---|---|
 | Baseline (first honest run) | `4246620` | 25/25 (0 errors) | 21/25 (84.0%) | 0 | 3.84 | 25,228 ms | \$0.2014 | `#17` (Pune) & `#24` (Chennai) falsely claimed no Chinese restaurants exist instead of naming the soy-free/veg filter constraint; `#6` picked `Spice Kitchen 79` instead of asking about `Spice House 7`; `#15` spent all 8 steps searching for chicken biryani in Delhi |
+| After prompt rule fixes | `c74bc01` | 25/25 (0 errors) | 25/25 (100.0%) | 0 | 3.00 | 25,313 ms | \$0.1744 | Fixed Genie prompt rules in [genie.ts](file:///e:/twiggy-genie/src/lib/ai/genie.ts) (empty search = filter gap, stop after 2 empty searches, ask before substituting an unmatched restaurant); `#6`, `#15`, `#17`, `#24` all passed |
