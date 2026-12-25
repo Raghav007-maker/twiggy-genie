@@ -37,11 +37,8 @@ Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/bui
 
 ## Eval Results (Phase 5)
 
-Run command: `npm run eval` (`scripts/run-evals.ts`, 25 intents from `data/twiggy_genie_v1/intents.json` covering all 13 distinct texts, `ENFORCE_OPEN_HOURS=true`, `TEST_DATABASE_URL`, model `gemini-3.5-flash-lite`).
+Run command: `npm run eval` (`scripts/run-evals.ts`, 25 intents from `data/twiggy_genie_v1/intents.json` covering all 13 distinct texts, `TEST_DATABASE_URL`, `ENFORCE_OPEN_HOURS=false` matching the live deployed app so results do not depend on the time of day, model `gemini-3.5-flash-lite`).
 
-| Run | Task Success | Constraint Violations | Avg Tool Calls | Avg Latency | Tokens (In / Out) | Est. LLM Cost | Notes |
-|---|---|---|---|---|---|---|---|
-| Baseline (before fix) | 22/25 (88.0%) | 3 | 3.80 | 21,917 ms | 468,728 / 5,062 | \$0.03667 | `#1`, `#8`, `#22` failed `confirm_before_order`: on Turn 2 (`"yes"`), the model re-called `preview_order` / `add_to_cart`, triggering `USER_CONFIRMATION_REQUIRED` |
-| After confirmation-reuse fix | 24/25 (96.0%) | 1 | 2.52 | 15,088 ms | 305,621 / 4,291 | \$0.02421 | `#1`, `#8`, `#22` all passed (`#8` and `#22` placed in 4 tool calls); `#15` hit Gemini Free Tier 15 RPM limit (5.1s retry) |
-
-Note: A subsequent run with 4s inter-intent pacing hit the Gemini Free Tier 500 requests/day cap at intent `#8` (`7/25`). Set `EVAL_DELAY_MS=4000` (default) when running on a free-tier key with available daily quota.
+| Run | Commit | Completed | Task Success | Constraint Violations | Avg Tool Calls | Avg Latency | Est. LLM Cost | Notes |
+|---|---|---|---|---|---|---|---|---|
+| Baseline (first honest run) | `4246620` | 25/25 (0 errors) | 21/25 (84.0%) | 0 | 3.84 | 25,228 ms | \$0.2014 | `#17` (Pune) & `#24` (Chennai) falsely claimed no Chinese restaurants exist instead of naming the soy-free/veg filter constraint; `#6` picked `Spice Kitchen 79` instead of asking about `Spice House 7`; `#15` spent all 8 steps searching for chicken biryani in Delhi |
