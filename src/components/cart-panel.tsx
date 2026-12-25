@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { McpTokenCard } from './mcp-token-card';
 
 export interface CartSnapshot {
   id: string;
@@ -538,6 +539,8 @@ export function CartPanel({ cart, profile, address, orders, onRefresh }: CartPan
           </ul>
         )}
       </section>
+
+      <McpTokenCard />
     </aside>
   );
 }

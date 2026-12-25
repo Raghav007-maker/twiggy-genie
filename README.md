@@ -76,7 +76,7 @@ $resp | ConvertTo-Json
 
 - **Parameters:** `diet` (`veg` | `jain` | `eggetarian` | `nonveg`), `allergens` (array of strings, optional, normalized on the server), `city` (string, required), `budget` (positive integer in INR, optional).
 - **Dataset note:** Dataset IDs are preserved unchanged. Ordering `R001` / `D0001` requires `"city": "Bengaluru"`.
-- You can also sign up in the web UI and create a long-lived Bearer token in the API Tokens panel (`POST /api/tokens`).
+- You can also sign in on the web app and generate a Bearer token directly in the **MCP Bearer Token** card in the right sidebar (powered by `POST /api/tokens`). The raw token is shown once so you can copy it immediately.
 
 ---
 
@@ -97,7 +97,7 @@ npx @modelcontextprotocol/inspector
 
 ### Option 2: Claude Desktop
 
-Add this server entry to your `claude_desktop_config.json` (on Windows: `%APPDATA%\Claude\claude_desktop_config.json`), replacing `<your-token>` with a token from `POST /api/eval/token` or the web UI:
+Add this server entry to your `claude_desktop_config.json` (on Windows: `%APPDATA%\Claude\claude_desktop_config.json`), replacing `<your-token>` with a token from `POST /api/eval/token` or the **MCP Bearer Token** card in the web app:
 
 ```json
 {
