@@ -1,6 +1,6 @@
 import { createMCPClient, type CallToolResult } from '@ai-sdk/mcp';
 import { dynamicTool, type ToolSet } from 'ai';
-import { verifyGenieConfirmationGate } from '@/lib/core/orders';
+import { findReusablePendingConfirmation, verifyGenieConfirmationGate } from '@/lib/core/orders';
 import { hasExplicitUserConfirmation } from './confirmation-guard';
 
 function sanitizePromptLine(value: string): string {
@@ -13,6 +13,7 @@ export function buildGenieSystemPrompt(context: {
   city: string;
   budget: number | null;
   addressLine1: string;
+  pendingConfirmationId?: string | null;
 }) {
   return [
     'You are Twiggy Genie, a concise, helpful food-ordering assistant.',
@@ -23,6 +24,11 @@ export function buildGenieSystemPrompt(context: {
     `- Diet: ${sanitizePromptLine(context.diet)}`,
     `- Profile allergens: ${context.allergens.length ? context.allergens.map(sanitizePromptLine).join(', ') : 'none'}`,
     `- Profile budget: ${context.budget !== null ? `₹${context.budget}` : 'none'}`,
+    ...(context.pendingConfirmationId
+      ? [
+          `- Active pending preview: confirmation_id="${sanitizePromptLine(context.pendingConfirmationId)}" (from an earlier turn for the current cart; call place_order directly with this confirmation_id if the user is confirming — do NOT call search_restaurants, add_to_cart, or preview_order).`,
+        ]
+      : []),
     '',
     'RULES:',
     '1. Ask ONE short clarifying question when something essential is missing or ambiguous (e.g. vague craving with no cuisine/dish/budget, unknown restaurant name, or "make it two" when the cart is empty). Otherwise, search immediately.',
@@ -31,7 +37,7 @@ export function buildGenieSystemPrompt(context: {
     '4. Pass any user-stated allergens in exclude_allergens (e.g. "nuts", "cashew", "paneer") and any stated spending limit in max_total. Never try to raise max_total — tell the user they can raise or clear the cap using the button in the Cart panel.',
     '5. Never ignore tool errors (ALLERGEN_VIOLATION, DIET_VIOLATION, CROSS_CITY_ORDER, DIFFERENT_RESTAURANT, MAX_TOTAL_EXCEEDED, RESTAURANT_CLOSED). Explain the reason clearly and suggest safe alternatives.',
     '6. Before ordering, ALWAYS call preview_order, show the restaurant, items, delivery address, total, ETA, and any warnings (overProfileBudget or requiresHighValueConfirm > ₹2,000), then STOP and ask for the user\'s explicit "yes" (or Confirm button click).',
-    '7. NEVER call place_order in the same turn as preview_order. For orders above ₹2,000 (requiresHighValueConfirm: true), ask for a SECOND separate explicit confirmation before passing high_value_confirmed: true.',
+    '7. NEVER call place_order in the same turn as preview_order. When the user replies with a confirmation ("yes", "confirm order", etc.) after a preview_order in the conversation, do NOT call search_restaurants, add_to_cart, or preview_order — call place_order directly with the earlier confirmationId. Only call preview_order again if place_order returns CART_CHANGED, CONFIRMATION_EXPIRED, or CONFIRMATION_INVALID. For orders above ₹2,000 (requiresHighValueConfirm: true), ask for a SECOND separate explicit confirmation before passing high_value_confirmed: true.',
     '8. Keep responses crisp, structured, and easy to scan.',
   ].join('\n');
 }
@@ -118,6 +124,22 @@ export async function createGenieMcpSession(opts: GenieMcpSessionOptions): Promi
         inputSchema: mcpTool.inputSchema,
         execute: async (args) => {
           const started = Date.now();
+
+          if (toolName === 'preview_order' && hasExplicitConfirmation) {
+            const existing = await findReusablePendingConfirmation(
+              opts.userId,
+              opts.requestStartedAt,
+            );
+            if (existing) {
+              logToolCall(toolName, Date.now() - started);
+              return {
+                ...existing,
+                reusedExistingPreview: true,
+                message:
+                  'An active preview from an earlier turn already exists for this exact cart. Call place_order now with this confirmationId.',
+              };
+            }
+          }
 
           if (toolName === 'place_order') {
             const input = (args ?? {}) as {

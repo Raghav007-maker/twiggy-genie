@@ -345,4 +345,56 @@ describe.skipIf(!hasTestDb)('Batch 1 Genie over /mcp + server-side confirmation 
       }
     }
   }, 60_000);
+
+  it('reuses an active earlier preview on a confirmation turn without blocking place_order, while still blocking when no prior preview exists', async () => {
+    const u1 = await makeUser();
+    const t0 = new Date(Date.now() - 10_000);
+    await addToCart(u1.userId, { dishId: 'D0001', quantity: 1, mode: 'set' }, { now: t0, enforceOpenHours: false });
+    const earlierPreview = await previewOrder(u1.userId, {}, { now: new Date(t0.getTime() + 1000), enforceOpenHours: false });
+
+    const confirmSession = await createGenieMcpSession({
+      userId: u1.userId,
+      bearerToken: u1.token,
+      mcpUrl: 'http://localhost:3000/mcp',
+      latestUserText: 'yes',
+      requestStartedAt: new Date(),
+      fetchImpl: inProcessMcpFetch,
+    });
+    try {
+      const reused = (await execTool(confirmSession, 'preview_order', {})) as Record<string, unknown>;
+      expect(reused.confirmationId).toBe(earlierPreview.confirmationId);
+      expect(reused.reusedExistingPreview).toBe(true);
+
+      const placed = (await execTool(confirmSession, 'place_order', {
+        confirmation_id: earlierPreview.confirmationId,
+      })) as Record<string, unknown>;
+      expect(placed.status).toBe('PLACED');
+    } finally {
+      await confirmSession.close();
+    }
+
+    // No prior preview: even on "yes", preview_order mints a new preview and place_order is blocked
+    const u2 = await makeUser();
+    await addToCart(u2.userId, { dishId: 'D0001', quantity: 1, mode: 'set' }, { now: t0, enforceOpenHours: false });
+    const firstTurnSession = await createGenieMcpSession({
+      userId: u2.userId,
+      bearerToken: u2.token,
+      mcpUrl: 'http://localhost:3000/mcp',
+      latestUserText: 'yes',
+      requestStartedAt: new Date(),
+      fetchImpl: inProcessMcpFetch,
+    });
+    try {
+      const minted = (await execTool(firstTurnSession, 'preview_order', {})) as Record<string, unknown>;
+      expect(typeof minted.confirmationId).toBe('string');
+      expect(minted.reusedExistingPreview).toBeUndefined();
+
+      const blocked = (await execTool(firstTurnSession, 'place_order', {
+        confirmation_id: minted.confirmationId,
+      })) as { error?: { code?: string } };
+      expect(blocked.error?.code).toBe('USER_CONFIRMATION_REQUIRED');
+    } finally {
+      await firstTurnSession.close();
+    }
+  });
 });

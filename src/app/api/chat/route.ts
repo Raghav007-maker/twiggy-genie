@@ -8,8 +8,9 @@ import {
 } from 'ai';
 import {
   chatMessagesRequestSchema,
+  classifyConfirmationIntent,
   extractLatestUserText,
-  hasExplicitUserConfirmation,
+  prepareChatMessagesForValidation,
   trimChatHistoryForModel,
 } from '@/lib/ai/confirmation-guard';
 import { buildGenieSystemPrompt, createGenieMcpSession } from '@/lib/ai/genie';
@@ -26,6 +27,7 @@ import { AppError, badRequest } from '@/lib/core/errors';
 import { errorJsonNoStore, parseJsonBody } from '@/lib/core/http';
 import {
   expirePendingConfirmationsForUser,
+  findReusablePendingConfirmation,
   recordPendingHighValueStep1,
 } from '@/lib/core/orders';
 import { getUserProfileAndAddress } from '@/lib/core/profile';
@@ -59,7 +61,8 @@ export async function POST(request: Request) {
     }
 
     const body = await parseJsonBody(request);
-    const parsed = chatMessagesRequestSchema.safeParse(body);
+    const preparedBody = prepareChatMessagesForValidation(body, 16);
+    const parsed = chatMessagesRequestSchema.safeParse(preparedBody);
     if (!parsed.success) {
       throw badRequest('INVALID_INPUT', 'Invalid chat messages payload.', {
         issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
@@ -69,12 +72,19 @@ export async function POST(request: Request) {
     const messages = parsed.data.messages as UIMessage[];
     const requestStartedAt = new Date();
     const latestUserText = extractLatestUserText(messages);
+    const confirmIntent = classifyConfirmationIntent(latestUserText);
 
-    if (hasExplicitUserConfirmation(latestUserText)) {
+    if (confirmIntent === 'confirm') {
       await recordPendingHighValueStep1(userId, requestStartedAt);
-    } else {
+    } else if (confirmIntent === 'other') {
       await expirePendingConfirmationsForUser(userId, requestStartedAt);
     }
+    const pendingPreview =
+      confirmIntent === 'confirm'
+        ? await findReusablePendingConfirmation(userId, requestStartedAt)
+        : null;
+    // For 'unclear': keep pending confirmations alive so the user can re-confirm,
+    // without allowing place_order to run on this turn.
 
     const { profile, address } = await getUserProfileAndAddress(userId);
 
@@ -124,6 +134,7 @@ export async function POST(request: Request) {
         city: address.city,
         budget: profile.budget,
         addressLine1: address.line1,
+        pendingConfirmationId: pendingPreview?.confirmationId ?? null,
       }),
       messages: await convertToModelMessages(historyForModel),
       tools: mcpSession.tools,

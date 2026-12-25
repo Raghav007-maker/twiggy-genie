@@ -76,7 +76,7 @@ function assertCartRules(params: {
   if (params.restaurant.city.toLowerCase() !== params.address.city.toLowerCase()) {
     throw badRequest(
       'CROSS_CITY_ORDER',
-      `Restaurant "${params.restaurant.name}" is in ${params.restaurant.city}, which does not match your delivery city ${params.address.city}.`,
+      `Restaurant "${params.restaurant.name}" is in ${params.restaurant.city}, which does not match your delivery city ${params.address.city}. Clear your cart before ordering in ${params.address.city}.`,
     );
   }
 
@@ -783,6 +783,55 @@ export async function expirePendingConfirmationsForUser(
         gt(confirmations.expiresAt, now),
       ),
     );
+}
+
+/**
+ * Returns an active, unexpired, unconsumed confirmation created before `requestStartedAt`
+ * if it is the latest preview for `userId` and still matches the current cart.
+ */
+export async function findReusablePendingConfirmation(
+  userId: string,
+  requestStartedAt: Date,
+): Promise<{
+  confirmationId: string;
+  cartHash: string;
+  expiresAt: string;
+  requiresHighValueConfirm: boolean;
+} | null> {
+  const db = getDb();
+  const [cart] = await db
+    .select({ id: carts.id })
+    .from(carts)
+    .where(eq(carts.userId, userId))
+    .limit(1);
+
+  if (!cart) return null;
+
+  const [latest] = await db
+    .select()
+    .from(confirmations)
+    .where(and(eq(confirmations.userId, userId), eq(confirmations.cartId, cart.id)))
+    .orderBy(desc(confirmations.createdAt), desc(confirmations.id))
+    .limit(1);
+
+  if (
+    !latest ||
+    latest.consumedAt !== null ||
+    latest.createdAt.getTime() >= requestStartedAt.getTime() ||
+    latest.expiresAt.getTime() <= requestStartedAt.getTime()
+  ) {
+    return null;
+  }
+
+  const cartMatch = await isConfirmationMatchingCurrentCart(userId, latest);
+  if (!cartMatch.ok) return null;
+
+  return {
+    confirmationId: latest.id,
+    cartHash: latest.cartHash,
+    expiresAt: latest.expiresAt.toISOString(),
+    requiresHighValueConfirm: latest.requiresHighValueConfirm,
+  };
 }
 
 /**
