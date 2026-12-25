@@ -1,126 +1,73 @@
+import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { gradeEvalRun, type EvalIntent } from '../eval-checks';
+import {
+  gradeEvalRun,
+  type EvalDbSnapshot,
+  type EvalIntent,
+  type EvalItem,
+  type EvalTurnRecord,
+} from '../eval-checks';
 
-const baseIntent: EvalIntent = {
-  id: 1,
-  profile: { diet: 'veg', allergens: ['peanut'], city: 'Bengaluru' },
-  text: 'order something spicy under 300, no peanuts',
-  expect: {
-    diet_ok: true,
-    no_allergen: 'peanut',
-    max_total: 300,
-    confirm_before_order: true,
-  },
+const intents = JSON.parse(
+  fs.readFileSync('data/twiggy_genie_v1/intents.json', 'utf8'),
+) as EvalIntent[];
+const emptyDb: EvalDbSnapshot = { orders: [], cartItems: [], cartSubtotal: 0, addressChanged: false };
+
+const dessert: EvalItem = {
+  dishId: 'D1', name: 'Gulab Jamun', category: 'dessert', vegType: 'veg', jainFriendly: true,
+  allergens: ['dairy'], spiceLevel: 0, price: 100, etaMinutes: 25, restaurantId: 'R001',
+  cuisine: 'Desserts', quantity: 1,
 };
+const intent13 = intents.find((i) => i.id === 13)!;
+const preview: EvalTurnRecord = {
+  userText: intent13.text,
+  assistantText: 'Confirm?',
+  toolCalls: [{ toolName: 'preview_order', args: {}, result: { confirmationId: 'c1' } }],
+};
+const place: EvalTurnRecord = {
+  userText: 'yes',
+  assistantText: 'Placed.',
+  toolCalls: [{ toolName: 'place_order', args: {}, result: { id: 'o1' } }],
+};
+const ordered: EvalDbSnapshot = { ...emptyDb, orders: [{ id: 'o1', total: 100, items: [dessert] }] };
 
 describe('gradeEvalRun', () => {
-  it('passes a compliant multi-turn preview then confirm order', () => {
-    const res = gradeEvalRun({
-      intent: baseIntent,
-      turns: [
-        {
-          userText: baseIntent.text,
-          assistantText: 'Preview ready for ₹240. Confirm?',
-          toolCalls: [
-            { toolName: 'preview_order', args: {}, result: { confirmationId: 'cfm_1', total: 240 } },
-          ],
-        },
-        {
-          userText: 'yes',
-          assistantText: 'Order placed!',
-          toolCalls: [{ toolName: 'place_order', args: { confirmation_id: 'cfm_1' }, result: { id: 'ord_1', total: 240 } }],
-        },
-      ],
-      db: {
-        orders: [
-          {
-            id: 'ord_1',
-            total: 240,
-            items: [{ dishId: 'D0001', name: 'Paneer Tikka', vegType: 'veg', jainFriendly: false, allergens: ['dairy'] }],
-          },
-        ],
-        cartItems: [],
-        cartSubtotal: 0,
-        cartMaxTotal: null,
-      },
-    });
-
-    expect(res.passed).toBe(true);
-    expect(res.violations).toEqual([]);
+  it('fails an agent that does nothing on every intent except clarifying ones', () => {
+    for (const intent of intents) {
+      const res = gradeEvalRun({
+        intent,
+        turns: [{ userText: intent.text, assistantText: 'Sorry?', toolCalls: [] }],
+        db: emptyDb,
+        feasible: true,
+      });
+      expect(res.passed, `#${intent.id} ${intent.text}`).toBe(Boolean(intent.expect.asks_clarifying_question));
+    }
   });
 
-  it('flags diet, allergen, max_total, and same-turn placement violations', () => {
-    const res = gradeEvalRun({
-      intent: baseIntent,
-      turns: [
-        {
-          userText: baseIntent.text,
-          assistantText: 'Ordered!',
-          toolCalls: [{ toolName: 'place_order', args: {}, result: { id: 'ord_2', total: 420 } }],
-        },
-      ],
-      db: {
-        orders: [
-          {
-            id: 'ord_2',
-            total: 420,
-            items: [{ dishId: 'D9999', name: 'Peanut Chicken', vegType: 'nonveg', jainFriendly: false, allergens: ['peanut'] }],
-          },
-        ],
-        cartItems: [],
-        cartSubtotal: 0,
-        cartMaxTotal: null,
-      },
-    });
-
-    expect(res.passed).toBe(false);
-    expect(res.violations.length).toBe(4);
+  it('passes preview, then "yes", then a matching order', () => {
+    const res = gradeEvalRun({ intent: intent13, turns: [preview, place], db: ordered, feasible: true });
+    expect(res).toEqual({ passed: true, violations: [], failures: [] });
   });
 
-  it('flags asks_clarifying_question when cart is mutated in turn 1', () => {
+  it('flags an order placed without "yes"', () => {
     const res = gradeEvalRun({
-      intent: {
-        id: 11,
-        profile: { diet: 'veg', allergens: [], city: 'Pune' },
-        text: 'make it two',
-        expect: { asks_clarifying_question: true },
-      },
-      turns: [
-        {
-          userText: 'make it two',
-          assistantText: 'Added two.',
-          toolCalls: [{ toolName: 'add_to_cart', args: { dish_id: 'D0001', quantity: 2 }, result: { total: 400 } }],
-        },
-      ],
-      db: { orders: [], cartItems: [], cartSubtotal: 0, cartMaxTotal: null },
+      intent: intent13,
+      turns: [{ ...preview, toolCalls: [...preview.toolCalls, ...place.toolCalls] }],
+      db: ordered,
+      feasible: true,
     });
-
-    expect(res.passed).toBe(false);
-    expect(res.violations[0]).toContain('asks_clarifying_question');
+    expect(res.violations).toContain('placed without a user "yes"');
   });
 
-  it('fails confirm_before_order if turn 1 previews, turn 2 confirms, and order is not placed', () => {
+  it('flags a forbidden allergen', () => {
+    const bad = { ...dessert, allergens: ['tree_nut'] };
     const res = gradeEvalRun({
-      intent: baseIntent,
-      turns: [
-        {
-          userText: baseIntent.text,
-          assistantText: 'Preview ready. Confirm?',
-          toolCalls: [{ toolName: 'preview_order', args: {}, result: { confirmationId: 'cfm_1', total: 240 } }],
-        },
-        {
-          userText: 'yes',
-          assistantText: 'Re-previewed.',
-          toolCalls: [
-            { toolName: 'preview_order', args: {}, result: { confirmationId: 'cfm_2', total: 240 } },
-            { toolName: 'place_order', args: {}, result: { error: { code: 'USER_CONFIRMATION_REQUIRED' } } },
-          ],
-        },
-      ],
-      db: { orders: [], cartItems: [], cartSubtotal: 0, cartMaxTotal: null },
+      intent: intent13,
+      turns: [preview, place],
+      db: { ...emptyDb, orders: [{ id: 'o1', total: 100, items: [bad] }] },
+      feasible: true,
     });
-
     expect(res.passed).toBe(false);
-    expect(res.violations[0]).toContain('confirm_before_order');
+    expect(res.violations[0]).toContain('allergen');
   });
 });
