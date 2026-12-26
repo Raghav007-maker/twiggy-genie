@@ -139,6 +139,19 @@ Restart Claude Desktop so it picks up the config.
 - **Upstream LLM availability & quota:** During live browser verification, one `/api/chat` stream stopped right after `preview_order` succeeded because Gemini returned an upstream high-demand error (`This model is currently experiencing high demand`). The cart and preview remained saved, so the user could still confirm and place the order cleanly. On a Gemini free-tier key, repeated 25-intent eval runs can also hit the 500 requests/day quota (`scripts/run-evals.ts` supports resuming on a clean commit).
 - **Single-restaurant & single-city carts:** Adding a dish from another city or a different restaurant returns an explicit error instead of silently clearing the cart.
 
+### Verified in MCP Inspector
+
+We connected MCP Inspector v1.0.10 to `https://twiggy-genie-plum-six.vercel.app/mcp` over Streamable HTTP with a temporary Bearer token minted from the sidebar **MCP Bearer Token** card:
+
+- Connected as `twiggy-genie` v1.0.0 and listed all 8 tools (`view_cart` was listed; the other 7 were called directly).
+- `search_restaurants` (`{}`) returned 5 open Bengaluru veg restaurants; `get_menu` (`R001`) and `add_to_cart` (`D0017`, Rs. 286, ETA 51 min) succeeded.
+- `place_order` with `"invalid-id-check"` failed with HTTP 400 `CONFIRMATION_INVALID` without creating an order.
+- `preview_order` returned `cfm_2bf4f9fb-e69b-468b-9c96-dcd8e4031677`, `place_order` created `ord_02276d52-f8d6-48d0-be82-36fe2a93be63` (`PLACED`), and `track_order` showed `ACCEPTED`.
+- `cancel_order` ran after the 60-second window and was blocked with HTTP 409 `CANNOT_CANCEL` (`PREPARING`).
+- Revoking the token in the web UI removed it across reloads; reconnecting in MCP Inspector returned HTTP 401 `UNAUTHORIZED` (`Invalid, expired, or revoked Bearer token`).
+
+Inspector v1.0.10 logged non-blocking warnings when compiling output schemas (`no schema with key or ref "https://json-schema.org/draft/2020-12/schema"`) because v1 expects an older JSON Schema draft than `@modelcontextprotocol/server` v2 emits.
+
 ---
 
 ## Eval Results (Phase 5)
@@ -157,4 +170,14 @@ Results are **21/25 on the baseline run, then 25/25 after prompt fixes** on thos
 ## Optional Features: Voice Ordering & Hinglish
 
 - **Voice ordering (browser Web Speech API, zero backend changes):** Click **Mic** next to the chat input (Chrome/Edge, `en-IN` locale) to dictate requests into the input box so you can verify the transcript before sending (it never auto-submits an order). Toggle **Voice On** in the chat header to have completed Genie replies read aloud using `speechSynthesis` with Markdown stripped ([src/lib/voice.ts](./src/lib/voice.ts), [src/components/genie-chat.tsx](./src/components/genie-chat.tsx)).
-- **Hinglish support:** [src/lib/core/rules.ts](./src/lib/core/rules.ts) maps common Hinglish allergen words (`moongfali`, `kaju`, `badam`, `doodh`, `dahi`, `anda`, `jhinga`, `gehu`, etc.) to canonical keys while still rejecting unknown terms. [src/lib/ai/confirmation-guard.ts](./src/lib/ai/confirmation-guard.ts) accepts unambiguous Hinglish confirmations (`"haan kar do"`, `"theek hai kar do"`, `"ji haan"`, `"pakka"`, `"bilkul"`) while rejecting negations, questions, and edits (`"nahi mat karo"`, `"haan ek aur daal do"`, `"haan bina peanut ke"`). *(Note: our 25-intent LLM eval run above covers English intents; Hinglish is covered by unit tests rather than a separate LLM eval suite.)*
+- **Hinglish support:** [src/lib/core/rules.ts](./src/lib/core/rules.ts) maps common Hinglish allergen words (`moongfali`, `kaju`, `badam`, `doodh`, `dahi`, `anda`, `jhinga`, `gehu`, etc.) to canonical keys while still rejecting unknown terms. [src/lib/ai/confirmation-guard.ts](./src/lib/ai/confirmation-guard.ts) accepts unambiguous Hinglish confirmations (`"haan kar do"`, `"theek hai kar do"`, `"ji haan"`, `"pakka"`, `"bilkul"`) while rejecting negations, questions, and edits (`"nahi mat karo"`, `"haan ek aur daal do"`, `"haan bina peanut ke"`).
+
+### Hinglish Live Eval
+
+Run script: [scripts/run-hinglish-evals.ts](./scripts/run-hinglish-evals.ts) (10 Hinglish intents against `TEST_DATABASE_URL`, `ENFORCE_OPEN_HOURS=false`, `gemini-3.5-flash-lite`, `EVAL_DELAY_MS=4000`, commit `463701c`).
+
+| Completed | Task Success (as originally graded) | Constraint Violations | Avg Tool Calls | Avg Latency | Est. LLM Cost | Notes |
+|---|---|---|---|---|---|---|
+| 10/10 (0 errors) | 9/10 (90.0%) | 0 | 3.70 | 26,893 ms | \$0.0965 | All allergen (`moongfali`, `kaju`, `doodh`, `anda`), clarify (`do kar do`), > Rs. 2,000 two-turn (`haan kar do` then `pakka`), and `"nahi mat karo"` checks passed. Case `#9` (`haan ek aur daal do`) did not place an order: Genie updated qty to 2 and issued a new confirmation ID (`cfm_ed8112a0-...` replacing `cfm_26ed8668-...`), and asked to re-confirm. The script flagged any pending preview instead of checking whether the old confirmation ID stayed reusable; that check is now fixed in [scripts/run-hinglish-evals.ts](./scripts/run-hinglish-evals.ts) without re-running quota. |
+
+Minor observations from the transcripts: on `#2` (`bina kaju`), Genie passed `tree_nut` to `search_restaurants` but omitted it on `add_to_cart` (the picked dish had no `tree_nut`); on `#4` (`bina doodh`), Genie replied in English instead of Hinglish.
