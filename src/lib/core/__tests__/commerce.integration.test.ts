@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { eq, inArray } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { getDb, getPool } from '@/lib/db';
 import { addresses, apiTokens, dishes, restaurants, user } from '@/lib/db/schema';
@@ -666,5 +666,50 @@ describe.skipIf(!hasTestDb)('Phase 2 commerce integration (Neon test branch)', (
       status: 409,
       code: 'ALREADY_REVOKED',
     });
+  }, 30_000);
+
+  it('persists excludeAllergens from searchRestaurants add-only to the cart and blocks later addToCart and getMenu', async () => {
+    const u = await makeEvalUser({ diet: 'veg', allergens: [], city: 'Bengaluru' });
+    const now = istDate(2026, 12, 22, 13, 0);
+
+    const [treeNutDish] = await getDb()
+      .select({ id: dishes.id, restaurantId: dishes.restaurantId })
+      .from(dishes)
+      .innerJoin(restaurants, eq(dishes.restaurantId, restaurants.id))
+      .where(
+        sql`${restaurants.city} = 'Bengaluru' AND ${restaurants.isOpen} = true AND ${dishes.vegType} = 'veg' AND ${dishes.allergens} ? 'tree_nut'`,
+      )
+      .limit(1);
+    expect(treeNutDish).toBeDefined();
+
+    await searchRestaurants(
+      u.userId,
+      { excludeAllergens: ['tree_nut'], limit: 5, dishesPerRestaurant: 4 },
+      { now, enforceOpenHours: false },
+    );
+
+    // Subsequent addToCart without excludeAllergens must still reject the tree_nut dish.
+    await expect(
+      addToCart(
+        u.userId,
+        { dishId: treeNutDish.id, quantity: 1, mode: 'set' },
+        { now, enforceOpenHours: false },
+      ),
+    ).rejects.toMatchObject({
+      status: 400,
+      code: 'ALLERGEN_VIOLATION',
+    });
+
+    // getMenu with includeBlocked: true must also surface the cart-excluded allergen reason.
+    const menu = await getMenu(
+      u.userId,
+      treeNutDish.restaurantId,
+      { includeBlocked: true },
+      { now, enforceOpenHours: false },
+    );
+    const flagged = menu.dishes.find((d) => d.id === treeNutDish.id);
+    expect(flagged).toBeDefined();
+    expect(flagged?.safeForUser).toBe(false);
+    expect(flagged?.blockedReasons).toContain('allergen:tree_nut');
   }, 30_000);
 });

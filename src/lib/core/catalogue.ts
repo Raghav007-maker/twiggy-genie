@@ -2,7 +2,7 @@ import { and, asc, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '@/lib/db';
 import { dishes, restaurants } from '@/lib/db/schema';
-import { getOrCreateCart } from './cart';
+import { getOrCreateCart, persistMonotonicLimits } from './cart';
 import { DISH_CATEGORIES, type DishCategory } from './categories';
 import { isEnforceOpenHours } from './config';
 import { notFound } from './errors';
@@ -91,6 +91,7 @@ async function getEffectiveAllergens(
   return {
     profile,
     address,
+    cartId: cart.id,
     cartMaxTotal: cart?.maxTotal ?? null,
     effectiveAllergens: normalizeAllergens([
       ...profile.allergens,
@@ -113,11 +114,17 @@ export async function searchRestaurants(
   const params = searchRestaurantsSchema.parse(rawInput);
   const now = clock.now ?? new Date();
   const enforceOpenHours = clock.enforceOpenHours ?? isEnforceOpenHours();
-  const { profile, address, effectiveAllergens } = await getEffectiveAllergens(
+  const inputExcludedAllergens = params.excludeAllergens?.length
+    ? normalizeAllergens(params.excludeAllergens)
+    : [];
+  const { profile, address, cartId, effectiveAllergens } = await getEffectiveAllergens(
     userId,
-    params.excludeAllergens,
+    inputExcludedAllergens,
     now,
   );
+  if (inputExcludedAllergens.length > 0) {
+    await persistMonotonicLimits(cartId, { excludeAllergens: inputExcludedAllergens }, now);
+  }
 
   const targetCity = params.city ?? address.city;
   const db = getDb();

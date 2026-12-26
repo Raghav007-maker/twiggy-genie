@@ -239,7 +239,7 @@ export async function viewCart(
   };
 }
 
-async function persistMonotonicLimits(
+export async function persistMonotonicLimits(
   cartId: string,
   input: Pick<AddToCartInput, 'excludeAllergens' | 'maxTotal'>,
   now: Date,
