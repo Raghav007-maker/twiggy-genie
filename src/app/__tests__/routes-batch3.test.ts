@@ -6,6 +6,7 @@ import { POST as previewPost } from '@/app/api/orders/preview/route';
 import { GET as restaurantsGet } from '@/app/api/restaurants/route';
 import { GET as menuGet } from '@/app/api/restaurants/[id]/menu/route';
 import { POST as tokensPost } from '@/app/api/tokens/route';
+import { DELETE as tokenDelete } from '@/app/api/tokens/[id]/route';
 import { POST as mcpPost } from '@/app/mcp/route';
 import { createEvalUserAndToken } from '@/lib/core/auth';
 import { getDb, getPool } from '@/lib/db';
@@ -131,6 +132,36 @@ describe.skipIf(!hasTestDb)('Batch 3 route error codes and strict input validati
       expect(body.error?.code).toBe('INTERNAL_ERROR');
     } finally {
       process.env.DATABASE_URL = prevDbUrl;
+    }
+  }, 30_000);
+
+  it('blocks Bearer-token and unauthenticated calls to session-only DELETE /api/tokens/[id]', async () => {
+    const prevSecret = process.env.BETTER_AUTH_SECRET;
+    process.env.BETTER_AUTH_SECRET = prevSecret || 'test-secret-for-vitest-only-0123456789';
+    try {
+      const u = await createEvalUserAndToken({ diet: 'veg', allergens: [], city: 'Bengaluru' });
+      createdUserIds.push(u.userId);
+
+      const noAuth = await tokenDelete(
+        new Request('http://localhost:3000/api/tokens/tok_123', { method: 'DELETE' }),
+        { params: Promise.resolve({ id: 'tok_123' }) },
+      );
+      expect(noAuth.status).toBe(401);
+
+      const bearerAuth = await tokenDelete(
+        new Request('http://localhost:3000/api/tokens/tok_123', {
+          method: 'DELETE',
+          headers: { authorization: `Bearer ${u.token}` },
+        }),
+        { params: Promise.resolve({ id: 'tok_123' }) },
+      );
+      expect(bearerAuth.status).toBe(401);
+    } finally {
+      if (prevSecret === undefined) {
+        delete process.env.BETTER_AUTH_SECRET;
+      } else {
+        process.env.BETTER_AUTH_SECRET = prevSecret;
+      }
     }
   }, 30_000);
 });

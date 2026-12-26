@@ -10,6 +10,7 @@ import {
   createEvalUserAndToken,
   hashApiToken,
   mintUserToken,
+  revokeUserToken,
 } from '../auth';
 import { addToCart, clearCart, updateCartMaxTotalFromUi, viewCart } from '../cart';
 import { getMenu, searchRestaurants } from '../catalogue';
@@ -637,5 +638,33 @@ describe.skipIf(!hasTestDb)('Phase 2 commerce integration (Neon test branch)', (
     const valid = await mintUserToken(u.userId, 'genie-ephemeral', new Date(Date.now() + 60_000));
     const auth = await authenticateBearerToken(`Bearer ${valid.token}`);
     expect(auth.userId).toBe(u.userId);
+  }, 30_000);
+
+  it('revokes tokens only for the owning user and blocks revoked tokens from authenticating', async () => {
+    const userA = await makeEvalUser({ diet: 'veg', allergens: [], city: 'Bengaluru' });
+    const userB = await makeEvalUser({ diet: 'veg', allergens: [], city: 'Bengaluru' });
+
+    const tokA = await mintUserToken(userA.userId, 'laptop-a');
+
+    // Cross-user revocation must return 404 and leave User A's token active.
+    await expect(revokeUserToken(userB.userId, tokA.id)).rejects.toMatchObject({
+      status: 404,
+      code: 'TOKEN_NOT_FOUND',
+    });
+    expect((await authenticateBearerToken(`Bearer ${tokA.token}`)).userId).toBe(userA.userId);
+
+    // Owner revocation succeeds and immediately invalidates Bearer auth.
+    const revoked = await revokeUserToken(userA.userId, tokA.id);
+    expect(revoked.id).toBe(tokA.id);
+    expect(revoked.revoked).toBe(true);
+    await expect(authenticateBearerToken(`Bearer ${tokA.token}`)).rejects.toMatchObject({
+      status: 401,
+    });
+
+    // Repeating revocation by owner returns 409 ALREADY_REVOKED.
+    await expect(revokeUserToken(userA.userId, tokA.id)).rejects.toMatchObject({
+      status: 409,
+      code: 'ALREADY_REVOKED',
+    });
   }, 30_000);
 });

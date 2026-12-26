@@ -119,12 +119,11 @@ export function CartPanel({ cart, profile, address, orders, onRefresh }: CartPan
   }
 
   function openProfileEditor() {
-    if (profile) {
-      setDiet(profile.diet);
-      setCity(profile.city);
-      setBudget(profile.budget !== null ? String(profile.budget) : '');
-      setAllergens(profile.allergens);
-    }
+    if (!profile) return;
+    setDiet(profile.diet);
+    setCity(profile.city);
+    setBudget(profile.budget !== null ? String(profile.budget) : '');
+    setAllergens(profile.allergens);
     if (address) {
       setAddressLabel(address.label);
       setAddressLine1(address.line1);
@@ -185,8 +184,9 @@ export function CartPanel({ cart, profile, address, orders, onRefresh }: CartPan
           <h2 className="text-sm font-semibold text-stone-900">Preferences</h2>
           <button
             type="button"
+            disabled={!profile}
             onClick={openProfileEditor}
-            className="text-xs font-medium text-orange-600 hover:underline"
+            className="text-xs font-medium text-orange-600 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
           >
             {editingProfile ? 'Close' : 'Edit'}
           </button>

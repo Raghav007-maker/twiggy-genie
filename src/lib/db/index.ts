@@ -11,6 +11,9 @@ export function getPool(): Pool {
   }
   if (!pool) {
     pool = new Pool({ connectionString });
+    pool.on('error', (err: unknown) => {
+      console.error('[db] unexpected pool client error:', err instanceof Error ? err.message : String(err));
+    });
   }
   return pool;
 }

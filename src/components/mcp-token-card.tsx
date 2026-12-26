@@ -28,6 +28,7 @@ export function McpTokenCard() {
   const [mintedToken, setMintedToken] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -97,6 +98,27 @@ export function McpTokenCard() {
     }
   }
 
+  async function handleRevoke(tokenId: string) {
+    if (revokingId) return;
+    setRevokingId(tokenId);
+    setError(null);
+    try {
+      const res = await fetch(`/api/tokens/${encodeURIComponent(tokenId)}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+        setError(data.error?.message || 'Could not revoke MCP token.');
+        return;
+      }
+      setTokens((prev) => prev.filter((t) => t.id !== tokenId));
+    } catch {
+      setError('Network error while revoking MCP token.');
+    } finally {
+      setRevokingId(null);
+    }
+  }
+
   return (
     <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
       <div className="flex items-center justify-between gap-2">
@@ -162,12 +184,22 @@ export function McpTokenCard() {
       )}
 
       {tokens.length > 0 && (
-        <ul className="mt-3 space-y-1 border-t border-stone-100 pt-2.5 text-[11px] text-stone-600">
+        <ul className="mt-3 space-y-1.5 border-t border-stone-100 pt-2.5 text-[11px] text-stone-600">
           {tokens.slice(0, 3).map((t) => (
             <li key={t.id} className="flex items-center justify-between gap-2">
-              <span className="truncate font-medium text-stone-800">{t.label}</span>
-              <span className="shrink-0 text-stone-400">
-                {new Date(t.createdAt).toLocaleDateString()}
+              <span className="min-w-0 truncate font-medium text-stone-800">{t.label}</span>
+              <span className="flex shrink-0 items-center gap-2">
+                <span className="text-stone-400">
+                  {new Date(t.createdAt).toLocaleDateString()}
+                </span>
+                <button
+                  type="button"
+                  disabled={revokingId === t.id}
+                  onClick={() => void handleRevoke(t.id)}
+                  className="font-semibold text-red-600 hover:underline disabled:opacity-50"
+                >
+                  {revokingId === t.id ? 'Revoking...' : 'Revoke'}
+                </button>
               </span>
             </li>
           ))}

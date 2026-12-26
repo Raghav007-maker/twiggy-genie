@@ -13,7 +13,7 @@ import {
   user,
 } from '@/lib/db/schema';
 import { DIET_VALUES } from './categories';
-import { badRequest, forbidden, unauthorized } from './errors';
+import { badRequest, conflict, forbidden, notFound, unauthorized } from './errors';
 import { normalizeAllergens } from './rules';
 
 export const evalTokenInputSchema = z.object({
@@ -333,6 +333,42 @@ export async function deleteUserTokenById(userId: string, tokenId: string) {
   await db
     .delete(apiTokens)
     .where(and(eq(apiTokens.id, tokenId), eq(apiTokens.userId, userId)));
+}
+
+/** Revokes a Bearer token owned by `userId`. Returns 404 for missing or foreign token IDs. */
+export async function revokeUserToken(userId: string, tokenId: string) {
+  const db = getDb();
+  const now = new Date();
+  const [updated] = await db
+    .update(apiTokens)
+    .set({ revokedAt: now })
+    .where(
+      and(
+        eq(apiTokens.id, tokenId),
+        eq(apiTokens.userId, userId),
+        isNull(apiTokens.revokedAt),
+      ),
+    )
+    .returning({ id: apiTokens.id, revokedAt: apiTokens.revokedAt });
+
+  if (!updated) {
+    const [existing] = await db
+      .select({ id: apiTokens.id, revokedAt: apiTokens.revokedAt })
+      .from(apiTokens)
+      .where(and(eq(apiTokens.id, tokenId), eq(apiTokens.userId, userId)))
+      .limit(1);
+
+    if (!existing) {
+      throw notFound('TOKEN_NOT_FOUND', 'Token not found.');
+    }
+    throw conflict('ALREADY_REVOKED', 'Token is already revoked.');
+  }
+
+  return {
+    id: updated.id,
+    revoked: true,
+    revokedAt: updated.revokedAt?.toISOString() ?? now.toISOString(),
+  };
 }
 
 /** Lists active/revoked token metadata for a user without exposing token values or hashes. */

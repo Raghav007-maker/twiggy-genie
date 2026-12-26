@@ -6,7 +6,7 @@ Twiggy Genie is a food-ordering web app, remote MCP server, and streaming AI ord
 - **Remote MCP endpoint:** `https://twiggy-genie-plum-six.vercel.app/mcp` (Streamable HTTP, Bearer token required)
 - **Architecture & confirmation design:** [ARCHITECTURE.md](./ARCHITECTURE.md)
 
-Every ordering rule (diet checks, allergen blocks, city matching, single-restaurant carts, spending caps, confirmation expiry, and above-₹2,000 two-step confirmation) is enforced in [src/lib/core/](./src/lib/core) and backed by Postgres transactions. Both the REST API and `/mcp` call that same core layer; Genie itself connects to `/mcp` over HTTP with a short-lived per-user token instead of querying the database directly.
+Every ordering rule (diet checks, allergen blocks, city matching, single-restaurant carts, spending caps, confirmation expiry, and above-₹2,000 confirmation checks) is enforced in [src/lib/core/](./src/lib/core) and backed by Postgres transactions. Both the REST API and `/mcp` call that same core layer; Genie itself connects to `/mcp` over HTTP with a short-lived per-user token instead of querying the database directly. On `/mcp` directly, orders above ₹2,000 only require the `high_value_confirmed: true` flag; Genie enforces two separate user confirmation turns on the server.
 
 ---
 
@@ -109,8 +109,11 @@ Add this server entry to your `claude_desktop_config.json` (on Windows: `%APPDAT
         "mcp-remote",
         "https://twiggy-genie-plum-six.vercel.app/mcp",
         "--header",
-        "Authorization: Bearer <your-token>"
-      ]
+        "Authorization:${AUTH_HEADER}"
+      ],
+      "env": {
+        "AUTH_HEADER": "Bearer <your-token>"
+      }
     }
   }
 }
@@ -132,7 +135,7 @@ Restart Claude Desktop so it picks up the config.
 
 ## Known Limits
 
-- **Direct `/mcp` calls vs. Genie web chat:** Neither `confirmation_id` nor `high_value_confirmed` proves human approval when an external client calls `/mcp` directly (a caller can preview and pass the boolean itself). True human-in-the-loop turn separation is enforced on the server inside the Genie web chat layer ([src/app/api/chat/route.ts](./src/app/api/chat/route.ts) and [src/lib/ai/genie.ts](./src/lib/ai/genie.ts)); external MCP clients rely on their own approval prompt.
+- **Direct `/mcp` calls vs. Genie web chat:** On `/mcp` directly, orders above ₹2,000 only require passing `high_value_confirmed: true` — neither `confirmation_id` nor that flag proves human consent when an external client calls `/mcp` directly. Genie enforces two separate user confirmation turns on the server ([src/app/api/chat/route.ts](./src/app/api/chat/route.ts) and [src/lib/ai/genie.ts](./src/lib/ai/genie.ts)), and keeps a pending preview alive without placing the order when a reply is unclear (while unrelated messages, questions, negations, or modifications expire it). External MCP clients rely on their own approval prompt.
 - **Upstream LLM availability & quota:** During live browser verification, one `/api/chat` stream stopped right after `preview_order` succeeded because Gemini returned an upstream high-demand error (`This model is currently experiencing high demand`). The cart and preview remained saved, so the user could still confirm and place the order cleanly. On a Gemini free-tier key, repeated 25-intent eval runs can also hit the 500 requests/day quota (`scripts/run-evals.ts` supports resuming on a clean commit).
 - **Single-restaurant & single-city carts:** Adding a dish from another city or a different restaurant returns an explicit error instead of silently clearing the cart.
 
