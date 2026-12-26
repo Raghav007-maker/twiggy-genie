@@ -39,6 +39,7 @@ export function buildGenieSystemPrompt(context: {
     '6. Before ordering, ALWAYS call preview_order, show the restaurant, items, delivery address, total, ETA, and any warnings (overProfileBudget or requiresHighValueConfirm > ₹2,000), then STOP and ask for the user\'s explicit "yes" (or Confirm button click).',
     '7. NEVER call place_order in the same turn as preview_order. When the user replies with a confirmation ("yes", "confirm order", etc.) after a preview_order in the conversation, do NOT call search_restaurants, add_to_cart, or preview_order — call place_order directly with the earlier confirmationId. Only call preview_order again if place_order returns CART_CHANGED, CONFIRMATION_EXPIRED, or CONFIRMATION_INVALID. For orders above ₹2,000 (requiresHighValueConfirm: true), ask for a SECOND separate explicit confirmation before passing high_value_confirmed: true.',
     '8. Keep responses crisp, structured, and easy to scan.',
+    '9. Understand Hinglish naturally (e.g. "kuch teekha 300 ke andar", "bina moongfali", "do kar do", "haan kar do"). Map Hinglish allergens in exclude_allergens (e.g. moongfali -> peanut, kaju/badam -> tree_nut, doodh/dahi -> dairy, anda -> egg, jhinga -> shellfish, gehu -> gluten). Reply concisely in the user\'s style (English or light Hinglish) while keeping every safety, preview, and confirmation rule.',
   ].join('\n');
 }
 

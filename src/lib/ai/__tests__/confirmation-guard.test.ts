@@ -175,4 +175,27 @@ describe('Batch 1 confirmation parsing & chat payload validation', () => {
     expect(classifyConfirmationIntent('find biryani')).toBe('other');
     expect(classifyConfirmationIntent('make it two')).toBe('other');
   });
+
+  it('handles Hinglish confirmations safely while rejecting negations, questions, and edits', () => {
+    // Clear Hinglish confirmations
+    expect(classifyConfirmationIntent('haan kar do')).toBe('confirm');
+    expect(classifyConfirmationIntent('ha, order kar do')).toBe('confirm');
+    expect(classifyConfirmationIntent('theek hai kar do')).toBe('confirm');
+    expect(classifyConfirmationIntent('ji haan, place kar do')).toBe('confirm');
+    expect(classifyConfirmationIntent('haan ji, confirm kar do')).toBe('confirm');
+    expect(classifyConfirmationIntent('pakka')).toBe('confirm');
+    expect(classifyConfirmationIntent('bilkul')).toBe('confirm');
+    expect(hasExplicitUserConfirmation('haan kar do')).toBe(true);
+
+    // Unclear Hinglish affirmative holds preview without placing
+    expect(classifyConfirmationIntent('theek hai par spicy kam')).toBe('unclear');
+    expect(hasExplicitUserConfirmation('theek hai par spicy kam')).toBe(false);
+
+    // Unsafe Hinglish negations, questions, and modifications must expire preview ('other')
+    expect(classifyConfirmationIntent('nahi mat karo')).toBe('other');
+    expect(classifyConfirmationIntent('haan ek aur daal do')).toBe('other');
+    expect(classifyConfirmationIntent('haan bina peanut ke')).toBe('other');
+    expect(classifyConfirmationIntent('haan kya ETA hai')).toBe('other');
+    expect(classifyConfirmationIntent('ruko, badal do')).toBe('other');
+  });
 });

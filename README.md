@@ -151,3 +151,10 @@ Results are **21/25 on the baseline run, then 25/25 after prompt fixes** on thos
 |---|---|---|---|---|---|---|---|---|
 | Baseline (first honest run) | `4246620` | 25/25 (0 errors) | 21/25 (84.0%) | 0 | 3.84 | 25,228 ms | \$0.2014 | `#17` (Pune) & `#24` (Chennai) falsely claimed Chinese restaurants don't exist instead of naming the soy-free/veg filter; `#6` picked `Spice Kitchen 79` instead of asking about `Spice House 7`; `#15` spent all 8 steps searching for chicken biryani in Delhi |
 | After prompt rule fixes | `c74bc01` | 25/25 (0 errors) | 25/25 (100.0%) | 0 | 3.00 | 25,313 ms | \$0.1744 | Updated [genie.ts](./src/lib/ai/genie.ts) rules (treat empty searches as active filter gaps, stop after 2 empty searches, ask before substituting an unmatched restaurant); `#6`, `#15`, `#17`, and `#24` all passed |
+
+---
+
+## Optional Features: Voice Ordering & Hinglish
+
+- **Voice ordering (browser Web Speech API, zero backend changes):** Click **Mic** next to the chat input (Chrome/Edge, `en-IN` locale) to dictate requests into the input box so you can verify the transcript before sending (it never auto-submits an order). Toggle **Voice On** in the chat header to have completed Genie replies read aloud using `speechSynthesis` with Markdown stripped ([src/lib/voice.ts](./src/lib/voice.ts), [src/components/genie-chat.tsx](./src/components/genie-chat.tsx)).
+- **Hinglish support:** [src/lib/core/rules.ts](./src/lib/core/rules.ts) maps common Hinglish allergen words (`moongfali`, `kaju`, `badam`, `doodh`, `dahi`, `anda`, `jhinga`, `gehu`, etc.) to canonical keys while still rejecting unknown terms. [src/lib/ai/confirmation-guard.ts](./src/lib/ai/confirmation-guard.ts) accepts unambiguous Hinglish confirmations (`"haan kar do"`, `"theek hai kar do"`, `"ji haan"`, `"pakka"`, `"bilkul"`) while rejecting negations, questions, and edits (`"nahi mat karo"`, `"haan ek aur daal do"`, `"haan bina peanut ke"`). *(Note: our 25-intent LLM eval run above covers English intents; Hinglish is covered by unit tests rather than a separate LLM eval suite.)*

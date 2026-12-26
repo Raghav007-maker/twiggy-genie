@@ -2,7 +2,14 @@
 
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport, getToolName, isTextUIPart, isToolUIPart, type UIMessage } from 'ai';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  canUseSpeechSynthesis,
+  getSpeechRecognitionCtor,
+  pickVoiceLang,
+  stripMarkdownForSpeech,
+  type BrowserSpeechRecognition,
+} from '@/lib/voice';
 import { ChatMarkdown } from './chat-markdown';
 
 interface GenieChatProps {
@@ -23,6 +30,8 @@ interface PreviewPayload {
   overProfileBudget: boolean;
   warnings: string[];
 }
+
+const emptySubscribe = () => () => undefined;
 
 const SUGGESTED_PROMPTS = [
   'Find mild veg South Indian dishes under ₹400',
@@ -63,7 +72,23 @@ export function GenieChat({ onToolActivity, cartVersion, cartEmpty }: GenieChatP
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
   const [highValueStepOneConfirmedId, setHighValueStepOneConfirmedId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const speechInputSupported = useSyncExternalStore(
+    emptySubscribe,
+    () => getSpeechRecognitionCtor() !== null,
+    () => false,
+  );
+  const speechOutputSupported = useSyncExternalStore(
+    emptySubscribe,
+    () => canUseSpeechSynthesis(),
+    () => false,
+  );
+  const [isListening, setIsListening] = useState(false);
+  const [speakReplies, setSpeakReplies] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const lastSpokenMessageIdRef = useRef<string | null>(null);
+  const prevStatusRef = useRef<string>('ready');
 
   const transport = useMemo(() => new DefaultChatTransport({ api: '/api/chat' }), []);
   const { messages, sendMessage, regenerate, clearError, status, error, setMessages } = useChat({
@@ -111,6 +136,101 @@ export function GenieChat({ onToolActivity, cartVersion, cartEmpty }: GenieChatP
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages, status]);
 
+  useEffect(() => {
+    return () => {
+      recognitionRef.current?.abort();
+      if (canUseSpeechSynthesis()) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const prev = prevStatusRef.current;
+    prevStatusRef.current = status;
+    if (!speakReplies || !speechOutputSupported) return;
+    if (prev !== 'streaming' || status !== 'ready') return;
+
+    const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant');
+    if (!lastAssistant || lastSpokenMessageIdRef.current === lastAssistant.id) return;
+
+    const rawText = lastAssistant.parts
+      .filter(isTextUIPart)
+      .map((p) => p.text)
+      .join('\n')
+      .trim();
+    const spoken = stripMarkdownForSpeech(rawText);
+    if (!spoken) return;
+
+    lastSpokenMessageIdRef.current = lastAssistant.id;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(spoken);
+    utterance.lang = pickVoiceLang(spoken);
+    utterance.rate = 1.05;
+    window.speechSynthesis.speak(utterance);
+  }, [status, messages, speakReplies, speechOutputSupported]);
+
+  function stopSpeaking() {
+    if (canUseSpeechSynthesis()) {
+      window.speechSynthesis.cancel();
+    }
+  }
+
+  function handleToggleVoiceInput() {
+    setVoiceError(null);
+    if (isListening) {
+      recognitionRef.current?.stop();
+      setIsListening(false);
+      return;
+    }
+
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      setVoiceError('Voice input is not supported in this browser. Try Chrome or Edge.');
+      return;
+    }
+
+    stopSpeaking();
+    const recognition = new Ctor();
+    recognition.lang = 'en-IN';
+    recognition.interimResults = false;
+    recognition.continuous = false;
+    recognition.maxAlternatives = 1;
+
+    recognition.onresult = (event) => {
+      const result = event.results[event.results.length - 1];
+      const transcript = result?.[0]?.transcript?.trim() ?? '';
+      if (transcript) {
+        // Fill the input box so the user can review what the mic heard before sending.
+        setInput((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+      }
+    };
+
+    recognition.onerror = (event) => {
+      if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+        setVoiceError('Microphone access was blocked. Allow microphone permission to use voice.');
+      } else if (event.error !== 'aborted' && event.error !== 'no-speech') {
+        setVoiceError('Voice recognition failed. Please try again or type your message.');
+      }
+      setIsListening(false);
+    };
+
+    recognition.onend = () => {
+      setIsListening(false);
+      recognitionRef.current = null;
+    };
+
+    recognitionRef.current = recognition;
+    setIsListening(true);
+    try {
+      recognition.start();
+    } catch {
+      setIsListening(false);
+      recognitionRef.current = null;
+      setVoiceError('Could not start microphone. Please try again.');
+    }
+  }
+
   async function submitText(text: string) {
     const trimmed = text.trim();
     if (!trimmed || isBusy) return;
@@ -147,19 +267,43 @@ export function GenieChat({ onToolActivity, cartVersion, cartEmpty }: GenieChatP
             Streaming assistant with live tool calls &amp; server-enforced guardrails
           </p>
         </div>
-        {messages.length > 0 && (
-          <button
-            type="button"
-            disabled={isBusy}
-            onClick={() => {
-              setMessages([]);
-              setHighValueStepOneConfirmedId(null);
-            }}
-            className="rounded-lg border border-stone-200 px-2.5 py-1 text-xs font-medium text-stone-600 hover:bg-stone-50 disabled:opacity-50"
-          >
-            New chat
-          </button>
-        )}
+        <div className="flex items-center gap-2">
+          {speechOutputSupported && (
+            <button
+              type="button"
+              aria-pressed={speakReplies}
+              onClick={() => {
+                setSpeakReplies((prev) => {
+                  const next = !prev;
+                  if (!next) stopSpeaking();
+                  return next;
+                });
+              }}
+              className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                speakReplies
+                  ? 'border-orange-300 bg-orange-50 text-orange-700'
+                  : 'border-stone-200 text-stone-600 hover:bg-stone-50'
+              }`}
+            >
+              {speakReplies ? 'Voice On' : 'Voice Off'}
+            </button>
+          )}
+          {messages.length > 0 && (
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => {
+                stopSpeaking();
+                setMessages([]);
+                setHighValueStepOneConfirmedId(null);
+                setVoiceError(null);
+              }}
+              className="rounded-lg border border-stone-200 px-2.5 py-1 text-xs font-medium text-stone-600 hover:bg-stone-50 disabled:opacity-50"
+            >
+              New chat
+            </button>
+          )}
+        </div>
       </header>
 
       <div ref={scrollRef} className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
@@ -338,6 +482,15 @@ export function GenieChat({ onToolActivity, cartVersion, cartEmpty }: GenieChatP
         )}
       </div>
 
+      {voiceError && (
+        <div
+          className="mx-4 mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-800"
+          role="alert"
+        >
+          {voiceError}
+        </div>
+      )}
+
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -349,12 +502,33 @@ export function GenieChat({ onToolActivity, cartVersion, cartEmpty }: GenieChatP
           id="genie-chat-input"
           name="message"
           type="text"
+          aria-label="Message Twiggy Genie"
           value={input}
           onChange={(e) => setInput(e.target.value)}
           disabled={isBusy}
-          placeholder="Ask Genie for dishes, edits ('make it two', 'swap for milder'), or checkout..."
+          placeholder={
+            isListening
+              ? 'Listening... speak in English or Hinglish'
+              : "Ask Genie for dishes, edits ('make it two'), or Hinglish..."
+          }
           className="flex-1 rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm text-stone-900 focus:border-orange-500 focus:outline-none disabled:bg-stone-50"
         />
+        {speechInputSupported && (
+          <button
+            type="button"
+            disabled={isBusy}
+            aria-label={isListening ? 'Stop voice input' : 'Start voice input'}
+            aria-pressed={isListening}
+            onClick={handleToggleVoiceInput}
+            className={`shrink-0 rounded-xl border px-3 py-2.5 text-xs font-semibold transition disabled:opacity-50 ${
+              isListening
+                ? 'animate-pulse border-red-300 bg-red-50 text-red-700'
+                : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50'
+          }`}
+          >
+            {isListening ? 'Stop' : 'Mic'}
+          </button>
+        )}
         <button
           type="submit"
           disabled={isBusy || !input.trim()}

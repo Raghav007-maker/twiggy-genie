@@ -4,13 +4,13 @@ import { z } from 'zod';
 const MAX_CONFIRMATION_LENGTH = 120;
 
 const NEGATION_OR_MODIFICATION_RE =
-  /\b(no|nope|nah|cancel|stop|wait|hold|don't|dont|do not|never|not yet|change|instead|modify|remove|add|swap|without|except|what|how|why|when|where|which|who)\b/i;
+  /\b(no|nope|nah|nahi|nahin|mat|ruko|ruk|rehne|badal|hata|hatao|daal|daalo|jodo|aur|bina|cancel|stop|wait|hold|don't|dont|do not|never|not yet|change|instead|modify|remove|add|swap|without|except|what|how|why|when|where|which|who|kya|kab|kaise|kyun|kaun|kitna|kitne|kahan|kahaan)\b/i;
 
 const CONFIRMATION_CLAUSE_RE =
-  /^(?:(?:yes|yep|yeah|yup|sure|ok|okay|haan|ha|haa)(?:\s*[,!.]?\s*please)?(?:\s*[,!.]?\s*(?:confirm(?:\s+(?:(?:the|this|my)\s+)?order|\s+and\s+place(?:\s+(?:the|this|my))?\s+order)?|go\s+ahead(?:\s+and\s+(?:place(?:\s+(?:it|(?:the|this|my)\s+order))?|order(?:\s+it)?))?|proceed|place\s+(?:it|order|(?:the|this|my)\s+order)|order\s+it|do\s+it|that(?:'?s|\s+is)\s+(?:correct|right)|i\s+confirm(?:\s+(?:exceeding\s+(?:my\s+)?profile\s+budget|step\s*[12](?:\s+for\s+above\s+₹?\s*2,?000)?))?|second\s+confirmation(?:\s+to\s+place(?:\s+(?:the|this|my))?\s+order)?))?|confirm(?:\s+(?:(?:the|this|my)\s+)?order|\s+and\s+place(?:\s+(?:the|this|my))?\s+order)?|confirmed|go\s+ahead(?:\s+and\s+(?:place(?:\s+(?:it|(?:the|this|my)\s+order))?|order(?:\s+it)?))?|proceed|place\s+(?:it|order|(?:the|this|my)\s+order)|order\s+it|do\s+it|i\s+confirm(?:\s+(?:exceeding\s+(?:my\s+)?profile\s+budget|step\s*[12](?:\s+for\s+above\s+₹?\s*2,?000)?))?|second\s+confirmation(?:\s+to\s+place(?:\s+(?:the|this|my))?\s+order)?)(?:\s*,?\s*please)?$/i;
+  /^(?:(?:yes|yep|yeah|yup|sure|ok|okay|haan(?:\s+ji)?|ji\s+haan|ha|haa|theek\s+hai|thik\s+hai)(?:\s*[,!.]?\s*please)?(?:\s*[,!.]?\s*(?:confirm(?:\s+(?:(?:the|this|my)\s+)?order|\s+and\s+place(?:\s+(?:the|this|my))?\s+order|\s+kar\s+do)?|go\s+ahead(?:\s+and\s+(?:place(?:\s+(?:it|(?:the|this|my)\s+order))?|order(?:\s+it)?))?|proceed|place\s+(?:it|order|(?:the|this|my)\s+order|\s*kar\s+do)|order\s+(?:it|kar\s+do)|kar\s+do|laga\s+do|do\s+it|that(?:'?s|\s+is)\s+(?:correct|right)|i\s+confirm(?:\s+(?:exceeding\s+(?:my\s+)?profile\s+budget|step\s*[12](?:\s+for\s+above\s+₹?\s*2,?000)?))?|second\s+confirmation(?:\s+to\s+place(?:\s+(?:the|this|my))?\s+order)?))?|confirm(?:\s+(?:(?:the|this|my)\s+)?order|\s+and\s+place(?:\s+(?:the|this|my))?\s+order|\s+kar\s+do)?|confirmed|go\s+ahead(?:\s+and\s+(?:place(?:\s+(?:it|(?:the|this|my)\s+order))?|order(?:\s+it)?))?|proceed|place\s+(?:it|order|(?:the|this|my)\s+order|kar\s+do)|order\s+(?:it|kar\s+do)|kar\s+do|laga\s+do|pakka|bilkul|do\s+it|i\s+confirm(?:\s+(?:exceeding\s+(?:my\s+)?profile\s+budget|step\s*[12](?:\s+for\s+above\s+₹?\s*2,?000)?))?|second\s+confirmation(?:\s+to\s+place(?:\s+(?:the|this|my))?\s+order)?)(?:\s*,?\s*(?:please|ji))?$/i;
 
 const UNCLEAR_AFFIRMATIVE_RE =
-  /^(?:yes|yep|yeah|yup|sure|ok|okay|haan|ha|haa|confirm|confirmed|place|proceed|go\s+ahead)\b/i;
+  /^(?:yes|yep|yeah|yup|sure|ok|okay|haan(?:\s+ji)?|ji\s+haan|ha|haa|theek\s+hai|thik\s+hai|pakka|bilkul|confirm|confirmed|place|proceed|go\s+ahead)\b/i;
 
 export type ConfirmationIntent = 'confirm' | 'unclear' | 'other';
 

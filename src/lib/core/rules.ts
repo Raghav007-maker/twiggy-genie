@@ -58,6 +58,22 @@ const ALLERGEN_ALIASES: Record<string, readonly string[]> = {
   pistachios: ['tree_nut'],
   nut: ['peanut', 'tree_nut'],
   nuts: ['peanut', 'tree_nut'],
+  // Common Hinglish allergen aliases
+  doodh: ['dairy'],
+  dahi: ['dairy'],
+  ghee: ['dairy'],
+  makkhan: ['dairy'],
+  anda: ['egg'],
+  ande: ['egg'],
+  gehu: ['gluten'],
+  moongfali: ['peanut'],
+  mungfali: ['peanut'],
+  singdana: ['peanut'],
+  jhinga: ['shellfish'],
+  kaju: ['tree_nut'],
+  badam: ['tree_nut'],
+  akhrot: ['tree_nut'],
+  pista: ['tree_nut'],
 };
 
 /** Normalizes an allergen string into canonical dataset keys (e.g. "nuts" -> ["peanut", "tree_nut"]). Rejects unknown values. */

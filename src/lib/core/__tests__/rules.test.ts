@@ -47,6 +47,20 @@ describe('Phase 2 core rules', () => {
     expect(() => normalizeAllergens(['unicorn'])).toThrow(/dairy.*egg.*gluten.*peanut.*shellfish.*soy.*tree_nut/i);
   });
 
+  it('maps Hinglish allergen aliases to canonical keys and rejects unknown words', () => {
+    expect(normalizeAllergens(['moongfali', 'kaju', 'badam', 'doodh', 'anda', 'jhinga', 'gehu'])).toEqual([
+      'dairy',
+      'egg',
+      'gluten',
+      'peanut',
+      'shellfish',
+      'tree_nut',
+    ]);
+    expect(findBlockedAllergens(['peanut'], ['moongfali'])).toEqual(['peanut']);
+    expect(findBlockedAllergens(['tree_nut'], ['kaju'])).toEqual(['tree_nut']);
+    expect(() => normalizeAllergens(['masala'])).toThrow(/INVALID_ALLERGEN|Unknown allergen/i);
+  });
+
   it('enforces all four diet rules', () => {
     const vegPlain = { vegType: 'veg', jainFriendly: false };
     const vegJain = { vegType: 'veg', jainFriendly: true };
