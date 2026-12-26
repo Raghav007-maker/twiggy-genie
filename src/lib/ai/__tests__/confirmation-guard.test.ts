@@ -198,4 +198,47 @@ describe('Batch 1 confirmation parsing & chat payload validation', () => {
     expect(classifyConfirmationIntent('haan kya ETA hai')).toBe('other');
     expect(classifyConfirmationIntent('ruko, badal do')).toBe('other');
   });
+
+  it('handles casual SMS Hinglish (hn/han/kr do) and Devanagari confirmations safely', () => {
+    // Casual Latin Hinglish confirmations
+    expect(classifyConfirmationIntent('hn')).toBe('confirm');
+    expect(classifyConfirmationIntent('hn ji')).toBe('confirm');
+    expect(classifyConfirmationIntent('hn kar do')).toBe('confirm');
+    expect(classifyConfirmationIntent('hn kr do')).toBe('confirm');
+    expect(classifyConfirmationIntent('han kar do')).toBe('confirm');
+    expect(classifyConfirmationIntent('haan kr do')).toBe('confirm');
+    expect(classifyConfirmationIntent('hn order kar do')).toBe('confirm');
+    expect(hasExplicitUserConfirmation('hn kar do')).toBe(true);
+
+    // Unclear casual Hinglish keeps preview alive without placing
+    expect(classifyConfirmationIntent('hn par spicy kam')).toBe('unclear');
+    expect(hasExplicitUserConfirmation('hn par spicy kam')).toBe(false);
+
+    // Unsafe casual Hinglish must expire preview ('other')
+    expect(classifyConfirmationIntent('hn mat karo')).toBe('other');
+    expect(classifyConfirmationIntent('hn ek aur daal do')).toBe('other');
+    expect(classifyConfirmationIntent('hn bina peanut ke')).toBe('other');
+    expect(classifyConfirmationIntent('hn kya ETA hai')).toBe('other');
+
+    // Clear Devanagari confirmations
+    expect(classifyConfirmationIntent('हाँ')).toBe('confirm');
+    expect(classifyConfirmationIntent('हाँ कर दो')).toBe('confirm');
+    expect(classifyConfirmationIntent('हां कर दो')).toBe('confirm');
+    expect(classifyConfirmationIntent('जी हाँ, ऑर्डर कर दो')).toBe('confirm');
+    expect(classifyConfirmationIntent('ठीक है कर दो')).toBe('confirm');
+    expect(classifyConfirmationIntent('पक्का')).toBe('confirm');
+    expect(classifyConfirmationIntent('बिल्कुल')).toBe('confirm');
+    expect(hasExplicitUserConfirmation('हाँ कर दो')).toBe(true);
+
+    // Unclear Devanagari keeps preview alive without placing
+    expect(classifyConfirmationIntent('ठीक है पर तीखा कम')).toBe('unclear');
+    expect(hasExplicitUserConfirmation('ठीक है पर तीखा कम')).toBe(false);
+
+    // Unsafe Devanagari negations, questions, and edits must expire preview ('other')
+    expect(classifyConfirmationIntent('नहीं मत करो')).toBe('other');
+    expect(classifyConfirmationIntent('हाँ एक और डाल दो')).toBe('other');
+    expect(classifyConfirmationIntent('हाँ बिना मूंगफली के')).toBe('other');
+    expect(classifyConfirmationIntent('हाँ क्या ETA है')).toBe('other');
+    expect(classifyConfirmationIntent('रुको, बदल दो')).toBe('other');
+  });
 });

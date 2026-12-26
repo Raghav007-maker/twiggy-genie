@@ -37,6 +37,28 @@ describe('ChatMarkdown parsers', () => {
       { type: 'paragraph', lines: ['Total: ₹388'] },
     ]);
   });
+
+  it('preserves explicit numbering when bullet lists appear between ordered items', () => {
+    const blocks = parseMarkdownBlocks(
+      [
+        '1. **Tadka Cafe 73**',
+        '- Kadai Paneer',
+        '2. **Royal Co 19**',
+        '- Schezwan Fried Rice',
+        '3. **Sweet Corner 85**',
+        '- Mysore Masala Dosa',
+      ].join('\n'),
+    );
+
+    expect(blocks).toEqual([
+      { type: 'ol', items: ['**Tadka Cafe 73**'] },
+      { type: 'ul', items: ['Kadai Paneer'] },
+      { type: 'ol', start: 2, items: ['**Royal Co 19**'] },
+      { type: 'ul', items: ['Schezwan Fried Rice'] },
+      { type: 'ol', start: 3, items: ['**Sweet Corner 85**'] },
+      { type: 'ul', items: ['Mysore Masala Dosa'] },
+    ]);
+  });
 });
 
 describe('formatChatStreamError', () => {

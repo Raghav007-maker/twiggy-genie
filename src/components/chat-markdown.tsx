@@ -9,7 +9,7 @@ export type InlineToken =
 export type MarkdownBlock =
   | { type: 'heading'; level: 1 | 2 | 3; text: string }
   | { type: 'ul'; items: string[] }
-  | { type: 'ol'; items: string[] }
+  | { type: 'ol'; items: string[]; start?: number }
   | { type: 'paragraph'; lines: string[] };
 
 const INLINE_RE = /(`[^`\n]+`|\*\*[^*\n]+?\*\*|\*[^*\n]+?\*)/g;
@@ -82,7 +82,9 @@ export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
       continue;
     }
 
-    if (/^\d+\.\s+/.test(trimmed)) {
+    const olStartMatch = trimmed.match(/^(\d+)\.\s+/);
+    if (olStartMatch) {
+      const start = Number(olStartMatch[1]);
       const items: string[] = [];
       while (i < lines.length) {
         const cur = lines[i].trim();
@@ -91,7 +93,7 @@ export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
         items.push(m[1]);
         i++;
       }
-      blocks.push({ type: 'ol', items });
+      blocks.push(start !== 1 ? { type: 'ol', start, items } : { type: 'ol', items });
       continue;
     }
 
@@ -174,7 +176,7 @@ export function ChatMarkdown({ text, isUser = false }: { text: string; isUser?: 
 
         if (block.type === 'ol') {
           return (
-            <ol key={bIdx} className="list-decimal space-y-0.5 pl-5">
+            <ol key={bIdx} start={block.start} className="list-decimal space-y-0.5 pl-5">
               {block.items.map((item, idx) => (
                 <li key={idx}>{renderInline(item, isUser)}</li>
               ))}

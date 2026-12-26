@@ -6,11 +6,21 @@ const MAX_CONFIRMATION_LENGTH = 120;
 const NEGATION_OR_MODIFICATION_RE =
   /\b(no|nope|nah|nahi|nahin|mat|ruko|ruk|rehne|badal|hata|hatao|daal|daalo|jodo|aur|bina|cancel|stop|wait|hold|don't|dont|do not|never|not yet|change|instead|modify|remove|add|swap|without|except|what|how|why|when|where|which|who|kya|kab|kaise|kyun|kaun|kitna|kitne|kahan|kahaan)\b/i;
 
+// JavaScript \b only matches ASCII word boundaries, so Devanagari uses Unicode lookarounds.
+const DEVANAGARI_NEGATION_OR_MODIFICATION_RE =
+  /(?:^|[^\p{L}\p{M}\p{N}_])(नहीं|नही|ना|मत|रुको|रुक|रहने|बदल|बदलो|हटा|हटाओ|डाल|डालो|जोड़|जोड़ो|और|बिना|कैंसल|कैसे|क्या|कब|क्यों|कौन|कितना|कितने|कहाँ|कहां)(?=$|[^\p{L}\p{M}\p{N}_])/u;
+
 const CONFIRMATION_CLAUSE_RE =
-  /^(?:(?:yes|yep|yeah|yup|sure|ok|okay|haan(?:\s+ji)?|ji\s+haan|ha|haa|theek\s+hai|thik\s+hai)(?:\s*[,!.]?\s*please)?(?:\s*[,!.]?\s*(?:confirm(?:\s+(?:(?:the|this|my)\s+)?order|\s+and\s+place(?:\s+(?:the|this|my))?\s+order|\s+kar\s+do)?|go\s+ahead(?:\s+and\s+(?:place(?:\s+(?:it|(?:the|this|my)\s+order))?|order(?:\s+it)?))?|proceed|place\s+(?:it|order|(?:the|this|my)\s+order|\s*kar\s+do)|order\s+(?:it|kar\s+do)|kar\s+do|laga\s+do|do\s+it|that(?:'?s|\s+is)\s+(?:correct|right)|i\s+confirm(?:\s+(?:exceeding\s+(?:my\s+)?profile\s+budget|step\s*[12](?:\s+for\s+above\s+₹?\s*2,?000)?))?|second\s+confirmation(?:\s+to\s+place(?:\s+(?:the|this|my))?\s+order)?))?|confirm(?:\s+(?:(?:the|this|my)\s+)?order|\s+and\s+place(?:\s+(?:the|this|my))?\s+order|\s+kar\s+do)?|confirmed|go\s+ahead(?:\s+and\s+(?:place(?:\s+(?:it|(?:the|this|my)\s+order))?|order(?:\s+it)?))?|proceed|place\s+(?:it|order|(?:the|this|my)\s+order|kar\s+do)|order\s+(?:it|kar\s+do)|kar\s+do|laga\s+do|pakka|bilkul|do\s+it|i\s+confirm(?:\s+(?:exceeding\s+(?:my\s+)?profile\s+budget|step\s*[12](?:\s+for\s+above\s+₹?\s*2,?000)?))?|second\s+confirmation(?:\s+to\s+place(?:\s+(?:the|this|my))?\s+order)?)(?:\s*,?\s*(?:please|ji))?$/i;
+  /^(?:(?:yes|yep|yeah|yup|sure|ok|okay|haan(?:\s+ji)?|ji\s+haan|hn(?:\s+ji)?|han(?:\s+ji)?|ha|haa|theek\s+hai|thik\s+hai)(?:\s*[,!.]?\s*please)?(?:\s*[,!.]?\s*(?:confirm(?:\s+(?:(?:the|this|my)\s+)?order|\s+and\s+place(?:\s+(?:the|this|my))?\s+order|\s+(?:kar|kr)\s+do)?|go\s+ahead(?:\s+and\s+(?:place(?:\s+(?:it|(?:the|this|my)\s+order))?|order(?:\s+it)?))?|proceed|place\s+(?:it|order|(?:the|this|my)\s+order|(?:kar|kr)\s+do)|order\s+(?:it|(?:kar|kr)\s+do)|(?:kar|kr)\s+do|laga\s+do|do\s+it|that(?:'?s|\s+is)\s+(?:correct|right)|i\s+confirm(?:\s+(?:exceeding\s+(?:my\s+)?profile\s+budget|step\s*[12](?:\s+for\s+above\s+₹?\s*2,?000)?))?|second\s+confirmation(?:\s+to\s+place(?:\s+(?:the|this|my))?\s+order)?))?|confirm(?:\s+(?:(?:the|this|my)\s+)?order|\s+and\s+place(?:\s+(?:the|this|my))?\s+order|\s+(?:kar|kr)\s+do)?|confirmed|go\s+ahead(?:\s+and\s+(?:place(?:\s+(?:it|(?:the|this|my)\s+order))?|order(?:\s+it)?))?|proceed|place\s+(?:it|order|(?:the|this|my)\s+order|(?:kar|kr)\s+do)|order\s+(?:it|(?:kar|kr)\s+do)|(?:kar|kr)\s+do|laga\s+do|pakka|bilkul|do\s+it|i\s+confirm(?:\s+(?:exceeding\s+(?:my\s+)?profile\s+budget|step\s*[12](?:\s+for\s+above\s+₹?\s*2,?000)?))?|second\s+confirmation(?:\s+to\s+place(?:\s+(?:the|this|my))?\s+order)?)(?:\s*,?\s*(?:please|ji))?$/i;
+
+const DEVANAGARI_CONFIRMATION_CLAUSE_RE =
+  /^(?:(?:हाँ(?:\s+जी)?|हां(?:\s+जी)?|हा|जी\s+हाँ|जी\s+हां|ठीक\s+है)(?:\s*[,!.]?\s*(?:ऑर्डर\s+कर\s+दो|प्लेस\s+कर\s+दो|कन्फर्म\s+कर(?:\s+दो|ो)|कर\s+दो|लगा\s+दो))?|ऑर्डर\s+कर\s+दो|प्लेस\s+कर\s+दो|कन्फर्म\s+कर(?:\s+दो|ो)|कर\s+दो|लगा\s+दो|पक्का|बिल्कुल)(?:\s*,?\s*जी)?$/u;
 
 const UNCLEAR_AFFIRMATIVE_RE =
-  /^(?:yes|yep|yeah|yup|sure|ok|okay|haan(?:\s+ji)?|ji\s+haan|ha|haa|theek\s+hai|thik\s+hai|pakka|bilkul|confirm|confirmed|place|proceed|go\s+ahead)\b/i;
+  /^(?:yes|yep|yeah|yup|sure|ok|okay|haan(?:\s+ji)?|ji\s+haan|hn(?:\s+ji)?|han(?:\s+ji)?|ha|haa|theek\s+hai|thik\s+hai|pakka|bilkul|confirm|confirmed|place|proceed|go\s+ahead)\b/i;
+
+const DEVANAGARI_UNCLEAR_AFFIRMATIVE_RE =
+  /^(?:हाँ|हां|हा|जी\s+हाँ|जी\s+हां|ठीक\s+है|पक्का|बिल्कुल|ऑर्डर|कन्फर्म)(?=$|[^\p{L}\p{M}\p{N}_])/u;
 
 export type ConfirmationIntent = 'confirm' | 'unclear' | 'other';
 
@@ -52,17 +62,27 @@ export function classifyConfirmationIntent(text: string): ConfirmationIntent {
   if (!trimmed || trimmed.length > MAX_CONFIRMATION_LENGTH) return 'other';
   if (trimmed.includes('?')) return 'other';
   if (NEGATION_OR_MODIFICATION_RE.test(trimmed)) return 'other';
+  if (DEVANAGARI_NEGATION_OR_MODIFICATION_RE.test(trimmed)) return 'other';
 
   const clauses = trimmed
-    .split(/[.!]+/)
+    .split(/[.!।]+/)
     .map((c) => c.trim())
     .filter(Boolean);
 
   if (clauses.length === 0) return 'other';
-  if (clauses.length <= 2 && clauses.every((clause) => CONFIRMATION_CLAUSE_RE.test(clause))) {
+  if (
+    clauses.length <= 2 &&
+    clauses.every(
+      (clause) =>
+        CONFIRMATION_CLAUSE_RE.test(clause) || DEVANAGARI_CONFIRMATION_CLAUSE_RE.test(clause),
+    )
+  ) {
     return 'confirm';
   }
-  if (UNCLEAR_AFFIRMATIVE_RE.test(trimmed)) {
+  if (
+    UNCLEAR_AFFIRMATIVE_RE.test(trimmed) ||
+    DEVANAGARI_UNCLEAR_AFFIRMATIVE_RE.test(trimmed)
+  ) {
     return 'unclear';
   }
   return 'other';

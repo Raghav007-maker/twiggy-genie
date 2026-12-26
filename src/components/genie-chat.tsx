@@ -5,10 +5,12 @@ import { DefaultChatTransport, getToolName, isTextUIPart, isToolUIPart, type UIM
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   canUseSpeechSynthesis,
+  extractSpeechTranscript,
   getSpeechRecognitionCtor,
   pickVoiceLang,
   stripMarkdownForSpeech,
   type BrowserSpeechRecognition,
+  type SpeechRecognitionLang,
 } from '@/lib/voice';
 import { ChatMarkdown } from './chat-markdown';
 
@@ -83,10 +85,12 @@ export function GenieChat({ onToolActivity, cartVersion, cartEmpty }: GenieChatP
     () => false,
   );
   const [isListening, setIsListening] = useState(false);
+  const [speechLang, setSpeechLang] = useState<SpeechRecognitionLang>('en-IN');
   const [speakReplies, setSpeakReplies] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const micBaseInputRef = useRef('');
   const lastSpokenMessageIdRef = useRef<string | null>(null);
   const prevStatusRef = useRef<string>('ready');
 
@@ -176,11 +180,19 @@ export function GenieChat({ onToolActivity, cartVersion, cartEmpty }: GenieChatP
     }
   }
 
+  function stopListening(abort = false) {
+    const active = recognitionRef.current;
+    recognitionRef.current = null;
+    setIsListening(false);
+    if (!active) return;
+    if (abort) active.abort();
+    else active.stop();
+  }
+
   function handleToggleVoiceInput() {
     setVoiceError(null);
     if (isListening) {
-      recognitionRef.current?.stop();
-      setIsListening(false);
+      stopListening(false);
       return;
     }
 
@@ -191,33 +203,38 @@ export function GenieChat({ onToolActivity, cartVersion, cartEmpty }: GenieChatP
     }
 
     stopSpeaking();
+    micBaseInputRef.current = input;
     const recognition = new Ctor();
-    recognition.lang = 'en-IN';
-    recognition.interimResults = false;
-    recognition.continuous = false;
+    recognition.lang = speechLang;
+    // Keep listening across natural pauses and show live words while speaking.
+    recognition.interimResults = true;
+    recognition.continuous = true;
     recognition.maxAlternatives = 1;
 
     recognition.onresult = (event) => {
-      const result = event.results[event.results.length - 1];
-      const transcript = result?.[0]?.transcript?.trim() ?? '';
-      if (transcript) {
-        // Fill the input box so the user can review what the mic heard before sending.
-        setInput((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
-      }
+      if (recognitionRef.current !== recognition) return;
+      // Rebuild from baseInput + full result list so Chrome/Android never duplicates finalized words.
+      const combined = extractSpeechTranscript(event.results, micBaseInputRef.current);
+      setInput(combined);
     };
 
     recognition.onerror = (event) => {
+      if (recognitionRef.current !== recognition) return;
       if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
         setVoiceError('Microphone access was blocked. Allow microphone permission to use voice.');
       } else if (event.error !== 'aborted' && event.error !== 'no-speech') {
         setVoiceError('Voice recognition failed. Please try again or type your message.');
       }
-      setIsListening(false);
+      if (event.error !== 'no-speech') {
+        recognitionRef.current = null;
+        setIsListening(false);
+      }
     };
 
     recognition.onend = () => {
-      setIsListening(false);
+      if (recognitionRef.current !== recognition) return;
       recognitionRef.current = null;
+      setIsListening(false);
     };
 
     recognitionRef.current = recognition;
@@ -225,8 +242,8 @@ export function GenieChat({ onToolActivity, cartVersion, cartEmpty }: GenieChatP
     try {
       recognition.start();
     } catch {
-      setIsListening(false);
       recognitionRef.current = null;
+      setIsListening(false);
       setVoiceError('Could not start microphone. Please try again.');
     }
   }
@@ -234,6 +251,8 @@ export function GenieChat({ onToolActivity, cartVersion, cartEmpty }: GenieChatP
   async function submitText(text: string) {
     const trimmed = text.trim();
     if (!trimmed || isBusy) return;
+    stopListening(true);
+    micBaseInputRef.current = '';
     setInput('');
     await sendMessage({ text: trimmed });
   }
@@ -279,7 +298,7 @@ export function GenieChat({ onToolActivity, cartVersion, cartEmpty }: GenieChatP
                   return next;
                 });
               }}
-              className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+              className={`shrink-0 whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
                 speakReplies
                   ? 'border-orange-300 bg-orange-50 text-orange-700'
                   : 'border-stone-200 text-stone-600 hover:bg-stone-50'
@@ -293,7 +312,9 @@ export function GenieChat({ onToolActivity, cartVersion, cartEmpty }: GenieChatP
               type="button"
               disabled={isBusy}
               onClick={() => {
+                stopListening(true);
                 stopSpeaking();
+                micBaseInputRef.current = '';
                 setMessages([]);
                 setHighValueStepOneConfirmedId(null);
                 setVoiceError(null);
@@ -496,7 +517,7 @@ export function GenieChat({ onToolActivity, cartVersion, cartEmpty }: GenieChatP
           e.preventDefault();
           void submitText(input);
         }}
-        className="flex items-center gap-2 border-t border-stone-100 px-4 py-3"
+        className="flex items-center gap-1.5 border-t border-stone-100 px-3 py-3 sm:gap-2 sm:px-4"
       >
         <input
           id="genie-chat-input"
@@ -508,31 +529,48 @@ export function GenieChat({ onToolActivity, cartVersion, cartEmpty }: GenieChatP
           disabled={isBusy}
           placeholder={
             isListening
-              ? 'Listening... speak in English or Hinglish'
+              ? speechLang === 'hi-IN'
+                ? 'Listening in Hindi/Hinglish... click Stop when done'
+                : 'Listening in English... click Stop when done'
               : "Ask Genie for dishes, edits ('make it two'), or Hinglish..."
           }
-          className="flex-1 rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm text-stone-900 focus:border-orange-500 focus:outline-none disabled:bg-stone-50"
+          className="min-w-0 flex-1 rounded-xl border border-stone-300 px-2.5 py-2.5 text-sm text-stone-900 focus:border-orange-500 focus:outline-none disabled:bg-stone-50 sm:px-3.5"
         />
         {speechInputSupported && (
-          <button
-            type="button"
-            disabled={isBusy}
-            aria-label={isListening ? 'Stop voice input' : 'Start voice input'}
-            aria-pressed={isListening}
-            onClick={handleToggleVoiceInput}
-            className={`shrink-0 rounded-xl border px-3 py-2.5 text-xs font-semibold transition disabled:opacity-50 ${
-              isListening
-                ? 'animate-pulse border-red-300 bg-red-50 text-red-700'
-                : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50'
-          }`}
-          >
-            {isListening ? 'Stop' : 'Mic'}
-          </button>
+          <>
+            <select
+              id="genie-voice-lang"
+              name="voiceLang"
+              aria-label="Voice input language"
+              title="EN: English only | HI: Hindi / Hinglish"
+              value={speechLang}
+              disabled={isBusy || isListening}
+              onChange={(e) => setSpeechLang(e.target.value as SpeechRecognitionLang)}
+              className="shrink-0 rounded-xl border border-stone-300 bg-white px-1.5 py-2.5 text-xs font-medium text-stone-700 focus:border-orange-500 focus:outline-none disabled:opacity-50 sm:px-2"
+            >
+              <option value="en-IN" title="English only">EN</option>
+              <option value="hi-IN" title="Hindi / Hinglish">HI</option>
+            </select>
+            <button
+              type="button"
+              disabled={isBusy}
+              aria-label={isListening ? 'Stop voice input' : 'Start voice input'}
+              aria-pressed={isListening}
+              onClick={handleToggleVoiceInput}
+              className={`shrink-0 rounded-xl border px-2.5 py-2.5 text-xs font-semibold transition disabled:opacity-50 sm:px-3 ${
+                isListening
+                  ? 'animate-pulse border-red-300 bg-red-50 text-red-700'
+                  : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50'
+              }`}
+            >
+              {isListening ? 'Stop' : 'Mic'}
+            </button>
+          </>
         )}
         <button
           type="submit"
           disabled={isBusy || !input.trim()}
-          className="rounded-xl bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-orange-700 disabled:opacity-50"
+          className="shrink-0 rounded-xl bg-orange-600 px-3 py-2.5 text-sm font-semibold text-white transition hover:bg-orange-700 disabled:opacity-50 sm:px-4"
         >
           {isBusy ? 'Thinking...' : 'Send'}
         </button>
