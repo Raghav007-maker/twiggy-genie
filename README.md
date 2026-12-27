@@ -78,6 +78,33 @@ $resp | ConvertTo-Json
 - **Dataset note:** Dataset IDs are preserved unchanged. Ordering `R001` / `D0001` requires `"city": "Bengaluru"`.
 - You can also sign in on the web app and generate a Bearer token directly in the **MCP Bearer Token** card in the right sidebar (powered by `POST /api/tokens`). The raw token is shown once so you can copy it immediately.
 
+## Test Logins
+
+I did not hardcode a shared admin or demo password in this public repository. To test the live site or local build:
+
+- **Web app (Genie chat, cart, profile, orders):** open the live link, switch to Sign Up, and create a fresh account with any email and password. After signing in, set your city, diet, allergens, and optional budget in Preferences.
+- **Automated API / MCP tests:** call `POST /api/eval/token` (above) to create an isolated user and get a Bearer token in one step.
+- **Manual MCP Inspector / Claude Desktop tests:** either use the token from `POST /api/eval/token` or click **Generate Token** in the **MCP Bearer Token** card in the sidebar after signing in.
+
+---
+
+## Feature Status
+
+| ID | Requirement | Status | Notes |
+|---|---|---|---|
+| M1 | Auth and profile (address, diet, allergens, budget, user isolation) | Done | Better Auth sessions, SHA-256 hashed Bearer tokens, ownership checks returning `404` on other users' IDs |
+| M2 | Commerce API (filters, ETA, lifecycle, closed-restaurant blocking) | Done | REST routes under `src/app/api/`, timestamp-based `PLACED` -> `ACCEPTED` -> `PREPARING` -> `OUT_FOR_DELIVERY` -> `DELIVERED`, 60s cancel cutoff |
+| M3 | Remote MCP server (`/mcp`, 8 typed tools, confirmation flow, real client) | Done | Stateless Streamable HTTP via `@modelcontextprotocol/server` v2, verified in MCP Inspector v1.0.10 |
+| M4 | Genie agent (multi-turn edits, clarifying question, preview before order) | Done | Streaming chat on `/api/chat`, Genie calls `/mcp` over HTTP with a 5-minute token, server-side turn gate |
+| M5 | Guardrails in code (diet, allergens, above Rs. 2,000, injection defense) | Done | Enforced in [src/lib/core/](./src/lib/core) and [src/lib/ai/confirmation-guard.ts](./src/lib/ai/confirmation-guard.ts); restaurant descriptions excluded |
+| M6 | Evals (at least 25 intents, metrics, honest results in README) | Done | `npm run eval` covers 25 English intents (0 violations across all runs) plus a 10-case Hinglish eval |
+| G1 | Streaming replies with readable tool-call trace | Done | Live tool trace rendered beside each Genie reply |
+| G2 | Preference memory from past orders | Not built | Skipped to finish guardrails, evals, docs, and bonus features on time |
+| G3 | Live order tracking pushed into chat (SSE or WebSocket) | Not built | Order status is tracked through `track_order` and the REST API instead of a chat push stream |
+| Bonus | Voice ordering (speech in and out) | Done | Browser Web Speech API with `EN`/`HI` selector and opt-in `speechSynthesis` playback |
+| Bonus | Hinglish and Hindi support | Done | Hinglish allergen aliases in core rules, Hinglish/Devanagari confirmation checks, 10-case live eval |
+| Bonus | Group orders, time/weather suggestions | Not built | Out of scope for the build window |
+
 ---
 
 ## Connect an MCP Client
@@ -182,3 +209,27 @@ Run script: [scripts/run-hinglish-evals.ts](./scripts/run-hinglish-evals.ts) (10
 | 10/10 (0 errors) | 9/10 (90.0%) | 0 | 3.70 | 26,893 ms | \$0.0965 | All allergen (`moongfali`, `kaju`, `doodh`, `anda`), clarify (`do kar do`), > Rs. 2,000 two-turn (`haan kar do` then `pakka`), and `"nahi mat karo"` checks passed. Case `#9` (`haan ek aur daal do`) did not place an order: Genie updated qty to 2 and issued a new confirmation ID (`cfm_ed8112a0-...` replacing `cfm_26ed8668-...`), and asked to re-confirm. The script flagged any pending preview instead of checking whether the old confirmation ID stayed reusable; that check is now fixed in [scripts/run-hinglish-evals.ts](./scripts/run-hinglish-evals.ts) without re-running quota. |
 
 Minor observations from the transcripts: on `#2` (`bina kaju`), Genie passed `tree_nut` to `search_restaurants` but omitted it on `add_to_cart` (the picked dish had no `tree_nut`); on `#4` (`bina doodh`), Genie replied in English instead of Hinglish.
+
+---
+
+## AI Usage Log
+
+I used Claude and Antigravity as coding platforms during the build.
+
+### Where AI helped
+
+- **Planning and stack choices:** structuring the single-app Next.js layout, comparing `drizzle-orm/neon-serverless` against `neon-http` for interactive transactions, planning the shared `src/lib/core/` layer, and sorting out compatible versions for Next.js, Better Auth, Zod, the AI SDK, and `@modelcontextprotocol/server` v2.
+- **Drafting code and tests:** scaffolding database schema, REST routes, MCP tool definitions, Genie prompts, Vitest integration tests, and documentation drafts.
+- **Debugging and audits:** investigating the live Gemini stream drop from Vercel logs (`6bksd-1798204442721-cb25dc3da635`) and tracing why baseline eval `#17` gave a misleading answer after an empty filtered search.
+
+### How I checked AI output
+
+- Kept project rules in [AGENTS.md](./AGENTS.md) and drove Claude and Antigravity with explicit prompts and skills so edits stayed inside `src/lib/core/` boundaries, kept strict TypeScript and Zod checks, and never weakened tests.
+- Reviewed diffs and each code fix manually, checking callers across REST, MCP, and Genie before running `npm test`, `npm run lint`, `npx next typegen`, `npx tsc --noEmit`, and `npm run build`.
+- Rejected AI suggestions or defaults that skipped safety rules. For example, an audit caught that omitted `budget_confirmed` / `high_value_confirmed` flags could bypass warnings, and I switched both checks to require explicit `true`. When the baseline eval flagged `#17`, `#24`, `#6`, and `#15`, I read the transcripts and changed the agent prompt instead of loosening the eval checks.
+
+### Where I did not use AI
+
+- **Manual dataset tagging:** the dataset had no category column, so I hand-tagged all 46 base dish names into `dessert`, `light`, `snack`, and `meal` in [src/lib/core/categories.ts](./src/lib/core/categories.ts) rather than asking a model to guess.
+- **Live manual testing:** testing the deployed web app directly in the browser (sign-up, normal and above-Rs. 2,000 confirmation turns, mobile layout, voice mic transcript review) and testing `/mcp` directly in MCP Inspector v1.0.10 (invalid confirmation ID, real order, post-60s cancel rejection, token revocation returning `401`).
+- **Scope and deployment calls:** moving the app and Neon database to Singapore (`sin1`) after spotting slow cross-region latency, setting `ENFORCE_OPEN_HOURS=false` on the graded deploy while testing `18:00-02:00` IST hours with a fixed clock in integration tests, and deciding not to re-run the Hinglish eval after fixing the `#9` assertion just to chase a higher score.
